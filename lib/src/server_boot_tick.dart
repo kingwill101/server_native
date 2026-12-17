@@ -178,7 +178,18 @@ Future<void> _handleTickExchange(
       );
       return;
     }
-    frame = await _tickFrameFromResponse(response);
+    final encoded = response.encodedBridgePayload;
+    if (encoded != null) {
+      frame = BridgeResponseFrame.decodePayload(encoded);
+    } else if (response.bodyBytes != null) {
+      frame = BridgeResponseFrame(
+        status: response.status,
+        headers: response.headers,
+        bodyBytes: response.bodyBytes!,
+      );
+    } else {
+      frame = await _tickFrameFromResponse(response);
+    }
   } catch (error, stack) {
     stderr.writeln('[server_native] tick handler error: $error\n$stack');
     frame = _internalServerErrorFrame(error);
@@ -265,6 +276,7 @@ NativeDirectRequest _tickRequestFromView(
     query: parts.query,
     protocol: parts.version == 0 ? '1.0' : '1.1',
     headers: parts.headers,
+    inlineBodyBytes: streamedBody == null ? bodyBytes : null,
     body:
         streamedBody ??
         (bodyBytes.isEmpty
@@ -459,48 +471,48 @@ Future<BridgeResponseFrame> _tickFrameFromResponse(
   required bool keepAlive,
   int http3Port = 0,
 }) {
-  final buf = StringBuffer(
-    'HTTP/1.1 ${frame.status} ${_tickReasonPhrase(frame.status)}\r\n',
-  );
+  final buf = BytesBuilder(copy: false)
+    ..add(_tickStatusLineBytes(frame.status));
   var hasLength = false;
   var hasConnection = false;
   var hasAltSvc = false;
   var handlerClose = false;
   for (final header in frame.headers) {
     final key = header.key;
-    if (key == 'content-length' ||
-        _equalsAsciiIgnoreCase(key, 'content-length')) {
+    final keyLength = key.length;
+    if (keyLength == 14 &&
+        (key == 'content-length' ||
+            _equalsAsciiIgnoreCase(key, 'content-length'))) {
       hasLength = true;
-    }
-    if (key == 'alt-svc' || _equalsAsciiIgnoreCase(key, 'alt-svc')) {
+    } else if (keyLength == 7 &&
+        (key == 'alt-svc' || _equalsAsciiIgnoreCase(key, 'alt-svc'))) {
       hasAltSvc = true;
-    }
-    if (key == 'connection' || _equalsAsciiIgnoreCase(key, 'connection')) {
+    } else if (keyLength == 10 &&
+        (key == 'connection' || _equalsAsciiIgnoreCase(key, 'connection'))) {
       hasConnection = true;
       handlerClose = _tickHasCloseToken(header.value);
     }
     buf
-      ..write(header.key)
-      ..write(': ')
-      ..write(header.value)
-      ..write('\r\n');
+      ..add(_tickHeaderPrefixBytes(key))
+      ..add(_tickHeaderValueBytes(header.value))
+      ..add(_tickCrlf);
   }
   if (!hasLength) {
-    buf.write('content-length: ${frame.bodyBytes.length}\r\n');
+    buf
+      ..add(_tickHeaderPrefixBytes('content-length'))
+      ..add(_tickHeaderValueBytes('${frame.bodyBytes.length}'))
+      ..add(_tickCrlf);
   }
   if (!hasConnection) {
-    buf.write(
-      keepAlive ? 'connection: keep-alive\r\n' : 'connection: close\r\n',
-    );
+    buf.add(keepAlive ? _tickKeepAliveBytes : _tickCloseBytes);
   }
   if (http3Port > 0 && !hasAltSvc) {
-    buf.write('alt-svc: h3=":$http3Port"; ma=86400\r\n');
+    buf.add(utf8.encode('alt-svc: h3=":$http3Port"; ma=86400\r\n'));
   }
-  buf.write('\r\n');
-  final out = BytesBuilder(copy: false)
-    ..add(utf8.encode(buf.toString()))
+  buf
+    ..add(_tickCrlf)
     ..add(frame.bodyBytes);
-  return (wire: out.takeBytes(), handlerClose: handlerClose);
+  return (wire: buf.takeBytes(), handlerClose: handlerClose);
 }
 
 /// Allocation-free scan for a `close` token in a Connection value.
