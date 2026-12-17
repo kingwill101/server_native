@@ -43,15 +43,16 @@ the signal. Raw arena JSON in [results/](results/).
 
 | Profile | dox | dart-io | fletch | server-native |
 |---|---|---|---|---|
-| baseline | 159,881 | 29,883 | 31,450 | 148,179 |
-| limited-conn | 99,286 | 20,609 | 26,185 | 95,249 |
-| json-comp | 22,678 | — (not subscribed) | 33,985 | 70,045 |
+| baseline | 126,378 | 29,883 | 31,450 | 130,790 |
+| limited-conn | 63,701 | 20,609 | 26,185 | 91,244 |
+| json-comp | 21,197 | — (not subscribed) | 33,985 | 132,413 |
 
 req/s. server-native and dox columns are from the latest same-run
-comparison (direct-API entry); dart-io/fletch columns are from the
-previous full run. Same-run ratios vs dox: baseline ~93%,
-limited-conn ~96%, json-comp ~309%. server-native CPU/Mem at that run:
-baseline 244%/105MiB, limited-conn 251%/137MiB, json-comp 159%/123MiB.
+comparison (direct-API entry); dart-io/fletch columns are from an
+older full run. Same-run ratios vs dox across the two latest runs:
+baseline 93% then 104%, limited-conn 96% then 143%, json-comp 309%
+then 625%. server-native CPU/Mem at the latest run: baseline
+234%/105MiB, limited-conn 226%/137MiB, json-comp 290%/123MiB.
 
 The server-native entry now uses the direct handler API
 (`serveNativeDirect`, synchronous for inline bodies), matching how
