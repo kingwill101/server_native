@@ -58,13 +58,21 @@ abstract base class NativeTransport {
       throw UnsupportedError('tick reactor not supported by this transport');
 
   /// Runs one tick on [reactor], waiting at most [waitUs] microseconds
-  /// for work. Returns the ready exchange views (at most [maxViews]) and
-  /// whether more work remains for Dart (`pending`).
-  ({List<ffi.Pointer<TickExchangeView>> views, bool pending}) tickReactor(
+  /// for work. Returns how many exchange views are ready (at most
+  /// [maxViews], read back with [tickViewAt]) and whether more work
+  /// remains for Dart (`pending`).
+  ({int count, bool pending}) tickReactor(
     ffi.Pointer<ffi.Void> reactor, {
     required int waitUs,
     required int maxViews,
   }) => throw UnsupportedError('tick reactor not supported by this transport');
+
+  /// The [index]-th view of the latest [tickReactor] call on this
+  /// transport. Views are native structs owned by the reactor; the
+  /// pointer stays valid until the exchange is responded to, across
+  /// later ticks.
+  ffi.Pointer<TickExchangeView> tickViewAt(int index) =>
+      throw UnsupportedError('tick reactor not supported by this transport');
 
   /// Arms the reactor waiter; call only after a tick reported no
   /// pending work. The waiter posts one message to the create port when

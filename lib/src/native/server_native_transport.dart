@@ -82,11 +82,13 @@ final class NativeProxyServer {
   ffi.Pointer<ffi.Void> createTickReactor() => _transport.createTickReactor();
   set tickWakeupHandler(void Function()? handler) =>
       _transport.tickWakeupHandler = handler;
-  ({List<ffi.Pointer<TickExchangeView>> views, bool pending}) tickReactor(
+  ({int count, bool pending}) tickReactor(
     ffi.Pointer<ffi.Void> reactor, {
     required int waitUs,
     required int maxViews,
   }) => _transport.tickReactor(reactor, waitUs: waitUs, maxViews: maxViews);
+  ffi.Pointer<TickExchangeView> tickViewAt(int index) =>
+      _transport.tickViewAt(index);
   void armTickReactor(ffi.Pointer<ffi.Void> reactor) =>
       _transport.armTickReactor(reactor);
   int readTickChunk(

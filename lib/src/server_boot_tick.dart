@@ -50,12 +50,13 @@ void _startTickDrain(
     try {
       var batches = 0;
       while (!proxy.isClosed) {
-        final (views: views, pending: pending) = proxy.tickReactor(
+        final (count: viewCount, pending: pending) = proxy.tickReactor(
           reactor,
           waitUs: 0,
           maxViews: 256,
         );
-        for (final viewPtr in views) {
+        for (var viewIndex = 0; viewIndex < viewCount; viewIndex++) {
+          final viewPtr = proxy.tickViewAt(viewIndex);
           final viewRef = viewPtr.ref;
           final requestId = viewRef.requestId;
           final existingFeed = feeds[requestId];

@@ -64,7 +64,6 @@ final class _ZigTransport extends NativeTransport {
   // Reusable tick out-params (grown on demand, freed with the reactor).
   ffi.Pointer<ffi.Pointer<zig.abi_tick_ExchangeView>>? _tickOut;
   int _tickOutCap = 0;
-  final List<ffi.Pointer<TickExchangeView>> _tickViews = [];
   ffi.Pointer<ffi.Uint32>? _tickCount;
   ffi.Pointer<ffi.Uint8>? _tickPending;
 
@@ -226,7 +225,7 @@ final class _ZigTransport extends NativeTransport {
   }
 
   @override
-  ({List<ffi.Pointer<TickExchangeView>> views, bool pending}) tickReactor(
+  ({int count, bool pending}) tickReactor(
     ffi.Pointer<ffi.Void> reactor, {
     required int waitUs,
     required int maxViews,
@@ -247,14 +246,12 @@ final class _ZigTransport extends NativeTransport {
       count,
       pending,
     );
-    // Reused across ticks: callers consume views synchronously before
-    // the next tick and retain only the pointers, never the list.
-    final views = _tickViews..clear();
-    for (var i = 0; i < count.value; i++) {
-      views.add(_tickOut![i].cast<TickExchangeView>());
-    }
-    return (views: views, pending: pending.value != 0);
+    return (count: count.value, pending: pending.value != 0);
   }
+
+  @override
+  ffi.Pointer<TickExchangeView> tickViewAt(int index) =>
+      _tickOut![index].cast<TickExchangeView>();
 
   @override
   void armTickReactor(ffi.Pointer<ffi.Void> reactor) =>
