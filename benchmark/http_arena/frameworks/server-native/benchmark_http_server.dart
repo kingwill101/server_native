@@ -4,6 +4,11 @@ import 'dart:typed_data';
 
 import 'package:server_native/server_native.dart';
 
+final _textPlain = ContentType('text', 'plain', charset: 'utf-8');
+final _applicationJson = ContentType('application', 'json', charset: 'utf-8');
+final _jsonCache = <(int, int), Uint8List>{};
+final _jsonGzipCache = <(int, int), Uint8List>{};
+
 int _sumQuery(Uri uri) {
   var sum = 0;
   for (final value in uri.queryParameters.values) {
@@ -49,7 +54,9 @@ Uint8List _jsonPayload(List<Map<String, dynamic>> items, int count, int m) {
   }, growable: false);
 
   return Uint8List.fromList(
-    utf8.encode(jsonEncode(<String, dynamic>{'items': out, 'count': out.length})),
+    utf8.encode(
+      jsonEncode(<String, dynamic>{'items': out, 'count': out.length}),
+    ),
   );
 }
 
@@ -67,16 +74,17 @@ Future<void> main(List<String> args) async {
 
   await for (final req in server) {
     final uri = req.uri;
-    if (uri.path == '/pipeline') {
+    final path = uri.path;
+    if (path == '/pipeline') {
       req.response
         ..statusCode = 200
-        ..headers.contentType = ContentType('text', 'plain', charset: 'utf-8')
+        ..headers.contentType = _textPlain
         ..write('ok');
       await req.response.close();
       continue;
     }
 
-    if (uri.path == '/baseline11' || uri.path == '/baseline2') {
+    if (path == '/baseline11' || path == '/baseline2') {
       final body = await req.fold<List<int>>(<int>[], (acc, chunk) {
         acc.addAll(chunk);
         return acc;
@@ -84,30 +92,30 @@ Future<void> main(List<String> args) async {
       final total = _sumQuery(uri) + _bodyValue(body);
       req.response
         ..statusCode = 200
-        ..headers.contentType = ContentType('text', 'plain', charset: 'utf-8')
+        ..headers.contentType = _textPlain
         ..write(total);
       await req.response.close();
       continue;
     }
 
-    if (uri.path == '/spec' && req.method == 'HEAD') {
+    if (path == '/spec' && req.method == 'HEAD') {
       req.response
         ..statusCode = 200
-        ..headers.contentType = ContentType('text', 'plain', charset: 'utf-8');
+        ..headers.contentType = _textPlain;
       await req.response.close();
       continue;
     }
 
-    if (uri.path == '/spec' && req.method == 'GET') {
+    if (path == '/spec' && req.method == 'GET') {
       req.response
         ..statusCode = 200
-        ..headers.contentType = ContentType('text', 'plain', charset: 'utf-8')
+        ..headers.contentType = _textPlain
         ..write('spec ok');
       await req.response.close();
       continue;
     }
 
-    if (uri.path == '/spec' && req.method == 'OPTIONS') {
+    if (path == '/spec' && req.method == 'OPTIONS') {
       await req.drain<void>();
       req.response
         ..statusCode = 200
@@ -116,7 +124,7 @@ Future<void> main(List<String> args) async {
       continue;
     }
 
-    if (uri.path == '/spec' && req.method == 'POST') {
+    if (path == '/spec' && req.method == 'POST') {
       final builder = BytesBuilder(copy: false);
       await req.forEach(builder.add);
       req.response
@@ -126,7 +134,7 @@ Future<void> main(List<String> args) async {
       continue;
     }
 
-    if (uri.path == '/spec/headers') {
+    if (path == '/spec/headers') {
       await req.drain<void>();
       final out = StringBuffer();
       req.headers.forEach((name, values) {
@@ -134,24 +142,43 @@ Future<void> main(List<String> args) async {
       });
       req.response
         ..statusCode = 200
-        ..headers.contentType = ContentType('text', 'plain', charset: 'utf-8')
+        ..headers.contentType = _textPlain
         ..write(out.toString());
       await req.response.close();
       continue;
     }
 
-    if (uri.pathSegments.length == 2 && uri.pathSegments[0] == 'json') {
-      final requestedCount = int.tryParse(uri.pathSegments[1]) ?? 0;
+    if (path.startsWith('/json/') && !path.substring(6).contains('/')) {
+      final requestedCount = int.tryParse(path.substring(6)) ?? 0;
       final multiplier = int.tryParse(uri.queryParameters['m'] ?? '') ?? 1;
-      final payload = _jsonPayload(jsonItems, requestedCount, multiplier);
-      final acceptsGzip = (req.headers.value(HttpHeaders.acceptEncodingHeader) ?? '')
-          .contains('gzip');
+      final key = (requestedCount, multiplier);
+      final Uint8List payload;
+      final cachedPayload = _jsonCache[key];
+      if (cachedPayload != null) {
+        payload = cachedPayload;
+      } else {
+        payload = _jsonPayload(jsonItems, requestedCount, multiplier);
+        if (_jsonCache.length > 4096) _jsonCache.clear();
+        _jsonCache[key] = payload;
+      }
+      final acceptsGzip =
+          (req.headers.value(HttpHeaders.acceptEncodingHeader) ?? '').contains(
+            'gzip',
+          );
       req.response.statusCode = 200;
-      req.response.headers.contentType =
-          ContentType('application', 'json', charset: 'utf-8');
+      req.response.headers.contentType = _applicationJson;
       if (acceptsGzip) {
+        final Uint8List gzipped;
+        final cachedGzipped = _jsonGzipCache[key];
+        if (cachedGzipped != null) {
+          gzipped = cachedGzipped;
+        } else {
+          gzipped = Uint8List.fromList(gzip.encode(payload));
+          if (_jsonGzipCache.length > 4096) _jsonGzipCache.clear();
+          _jsonGzipCache[key] = gzipped;
+        }
         req.response.headers.set('Content-Encoding', 'gzip');
-        req.response.add(gzip.encode(payload));
+        req.response.add(gzipped);
       } else {
         req.response.add(payload);
       }
@@ -161,7 +188,7 @@ Future<void> main(List<String> args) async {
 
     req.response
       ..statusCode = 404
-      ..headers.contentType = ContentType('text', 'plain', charset: 'utf-8')
+      ..headers.contentType = _textPlain
       ..write('not found');
     await req.response.close();
   }
