@@ -3,6 +3,11 @@
 The harness uses Zig. Numerical snapshots below predate Rust removal and are
 historical Rust measurements, not current Zig performance claims.
 
+For current, externally-measured performance (HttpArena-shaped profiles
+via gcannon, server pinned to 2 cores, vs `dart:io`), see
+[dox/README.md](dox/README.md). The framework harness below uses an
+in-process client and remains a directional transport-comparison tool.
+
 # Framework Benchmarks
 
 This directory holds framework-level transport benchmarks for `server_native`.

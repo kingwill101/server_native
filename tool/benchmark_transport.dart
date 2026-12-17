@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:contextual/contextual.dart' as contextual;
@@ -313,7 +312,7 @@ Future<void> main(List<String> args) async {
     }
     ffiNativeDirectRuns.add(
       await _runTransportBenchmark(
-        label: 'server_native_direct',
+        label: 'server_native_proxy_static',
         options: options,
         startServer: _startFfiNativeDirectServer,
       ),
@@ -349,7 +348,7 @@ Future<void> main(List<String> args) async {
       ? _aggregateResults('server_native_callback', ffiNativeCallbackRuns)
       : null;
   final ffiNativeDirectResult = _aggregateResults(
-    'server_native_direct',
+    'server_native_proxy_static',
     ffiNativeDirectRuns,
   );
   final summaryResults = <_BenchmarkResult>[
@@ -412,14 +411,18 @@ Future<void> main(List<String> args) async {
   exit(gate.passed ? 0 : 1);
 }
 
+bool _isNativeOnlyLabel(String label) =>
+    label.startsWith('server_native_direct') ||
+    label == 'server_native_proxy_static';
+
 String _buildPrettyInterpretation(List<_BenchmarkResult> results) {
   final ranked = List<_BenchmarkResult>.of(results)
     ..sort((a, b) => b.requestsPerSecond.compareTo(a.requestsPerSecond));
   final nativeOnly = ranked
-      .where((result) => result.label.startsWith('server_native_direct'))
+      .where((result) => _isNativeOnlyLabel(result.label))
       .toList(growable: false);
   final dartInvolvedRanked = ranked
-      .where((result) => !result.label.startsWith('server_native_direct'))
+      .where((result) => !_isNativeOnlyLabel(result.label))
       .toList(growable: false);
   final fastest = ranked.first;
   final dartInvolved = dartInvolvedRanked.first;
@@ -492,24 +495,21 @@ _BenchmarkResult _aggregateResults(String label, List<_BenchmarkResult> runs) {
 
   final reqPerSecValues = runs.map((run) => run.requestsPerSecond).toList()
     ..sort();
-  final p50Values = runs.map((run) => run.percentile(0.50)).toList()..sort();
-  final p95Values = runs.map((run) => run.percentile(0.95)).toList()..sort();
 
   final medianReqPerSec = _medianDouble(reqPerSecValues);
-  final medianP50 = _medianInt(p50Values);
-  final medianP95 = _medianInt(p95Values);
   final requests = runs.first.requests;
   final totalMicros = (requests * 1000000 / medianReqPerSec).round();
+
+  // Percentiles are computed over the pooled latencies of every run, so
+  // p50/p95 are measured values. `requests`/`totalMicros` keep per-run
+  // semantics: totalMicros is derived from the median req/s above.
+  final pooledLatencies = <int>[for (final run in runs) ...run.latenciesMicros];
 
   return _BenchmarkResult(
     label: label,
     requests: requests,
     totalMicros: totalMicros,
-    latenciesMicros: _syntheticLatenciesFromPercentiles(
-      p50Micros: medianP50,
-      p95Micros: medianP95,
-      count: requests,
-    ),
+    latenciesMicros: pooledLatencies,
   );
 }
 
@@ -519,30 +519,6 @@ double _medianDouble(List<double> values) {
     return values[mid];
   }
   return (values[mid - 1] + values[mid]) / 2;
-}
-
-int _medianInt(List<int> values) {
-  final mid = values.length ~/ 2;
-  if (values.length.isOdd) {
-    return values[mid];
-  }
-  return ((values[mid - 1] + values[mid]) / 2).round();
-}
-
-List<int> _syntheticLatenciesFromPercentiles({
-  required int p50Micros,
-  required int p95Micros,
-  required int count,
-}) {
-  if (count <= 0) return const <int>[];
-  if (count == 1) return <int>[p50Micros];
-  final safeP95 = p95Micros < p50Micros ? p50Micros : p95Micros;
-  final halfCount = math.max(1, count ~/ 2);
-  final remaining = count - halfCount;
-  return <int>[
-    ...List<int>.filled(halfCount, p50Micros),
-    ...List<int>.filled(remaining, safeP95),
-  ];
 }
 
 final class _GateResult {
