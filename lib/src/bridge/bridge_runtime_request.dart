@@ -11,13 +11,16 @@ final class BridgeHttpRequest extends Stream<Uint8List> implements HttpRequest {
     BridgeConnectionInfo? connectionInfo,
   }) : method = frame.method,
        protocolVersion = frame.protocol,
-       persistentConnection = _derivePersistentConnection(frame),
+       persistentConnection =
+           frame.persistentConnection ?? _derivePersistentConnection(frame),
        _bodyStream = bodyStream,
        _frame = frame,
        _sessionFactory = sessionFactory,
        _stripTransferEncoding = stripTransferEncoding,
        _connectionInfo =
-           connectionInfo ?? BridgeConnectionInfo.fromRequestFrame(frame) {
+           connectionInfo ??
+           frame.connectionInfo ??
+           BridgeConnectionInfo.fromRequestFrame(frame) {
     response.persistentConnection = persistentConnection;
     switch (response) {
       case BridgeStreamingHttpResponse streaming:
@@ -47,9 +50,11 @@ final class BridgeHttpRequest extends Stream<Uint8List> implements HttpRequest {
   Uri? _requestedUri;
 
   @override
-  Uri get uri => _uri ??= Uri.parse(
-    _frame.query.isEmpty ? _frame.path : '${_frame.path}?${_frame.query}',
-  );
+  Uri get uri => _uri ??=
+      _frame.precomputedUri ??
+      Uri.parse(
+        _frame.query.isEmpty ? _frame.path : '${_frame.path}?${_frame.query}',
+      );
   Uri? _uri;
 
   @override

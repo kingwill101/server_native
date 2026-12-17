@@ -281,6 +281,9 @@ typedef _TickHeadParts = ({
   List<MapEntry<String, String>> headers,
   String authority,
   int version,
+  bool persistentConnection,
+  BridgeConnectionInfo connectionInfo,
+  Uri? uri,
 });
 
 /// Per-slot memo of the last no-body-sized head and its decoded parts:
@@ -380,14 +383,39 @@ _TickHeadParts _tickViewParts(ffi.Pointer<TickExchangeView> viewPtr) {
   }
 
   final queryIndex = target.indexOf('?');
+  final path = queryIndex < 0 ? target : target.substring(0, queryIndex);
+  final query = queryIndex < 0 ? '' : target.substring(queryIndex + 1);
+  final version = (view.bits >> TickBits.version) & 0xff;
+  var hasClose = false;
+  var hasKeepAlive = false;
+  for (final header in headers) {
+    if (_equalsAsciiIgnoreCase(header.key, 'connection')) {
+      if (_equalsAsciiIgnoreCase(header.value, 'close')) {
+        hasClose = true;
+      } else if (_equalsAsciiIgnoreCase(header.value, 'keep-alive')) {
+        hasKeepAlive = true;
+      }
+    }
+  }
+  Uri? uri;
+  try {
+    uri = Uri.parse(query.isEmpty ? path : '$path?$query');
+  } catch (_) {
+    // Leave unparsed: the request uri getter re-parses (and throws
+    // there) exactly as before.
+    uri = null;
+  }
   final parts = (
     method: method,
     target: target,
-    path: queryIndex < 0 ? target : target.substring(0, queryIndex),
-    query: queryIndex < 0 ? '' : target.substring(queryIndex + 1),
+    path: path,
+    query: query,
     headers: headers,
     authority: authority,
-    version: (view.bits >> TickBits.version) & 0xff,
+    version: version,
+    persistentConnection: hasClose ? false : hasKeepAlive || version != 0,
+    connectionInfo: BridgeConnectionInfo.fromAuthority(authority),
+    uri: uri,
   );
   if (head.length <= 512) {
     _tickHeadMemo[slot] = (Uint8List.fromList(head), parts);
@@ -782,6 +810,9 @@ Future<void> _handleTickHttpExchange(
     protocol: parts.version == 0 ? '1.0' : '1.1',
     headers: parts.headers,
     bodyBytes: Uint8List(0),
+    persistentConnection: parts.persistentConnection,
+    connectionInfo: parts.connectionInfo,
+    uri: parts.uri,
   );
 
   final requestBody = StreamController<Uint8List>(sync: true);

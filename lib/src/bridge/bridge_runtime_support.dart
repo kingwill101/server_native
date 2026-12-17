@@ -10,11 +10,15 @@ final class BridgeConnectionInfo implements HttpConnectionInfo {
 
   factory BridgeConnectionInfo.fromRequestFrame(BridgeRequestFrame frame) {
     final hostHeader = _bridgeHeaderValue(frame, HttpHeaders.hostHeader);
-    final authority = _splitBridgeAuthority(
+    return BridgeConnectionInfo.fromAuthority(
       (hostHeader != null && hostHeader.isNotEmpty)
           ? hostHeader
           : frame.authority,
     );
+  }
+
+  factory BridgeConnectionInfo.fromAuthority(String authorityValue) {
+    final authority = _splitBridgeAuthority(authorityValue);
     final remoteAddress = _inferRemoteAddress(authority.host);
     return BridgeConnectionInfo(
       remoteAddress: remoteAddress,
