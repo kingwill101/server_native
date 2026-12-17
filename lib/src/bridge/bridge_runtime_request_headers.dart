@@ -15,7 +15,11 @@ final class _BridgeRequestHeaders implements HttpHeaders {
       if (normalized == HttpHeaders.connectionHeader && value.trim().isEmpty) {
         continue;
       }
-      final values = _headers.putIfAbsent(normalized, () => <String>[]);
+      var values = _headers[normalized];
+      if (values == null) {
+        values = <String>[];
+        _headers[normalized] = values;
+      }
       values.add(value);
       _originalNames[normalized] = name;
     }

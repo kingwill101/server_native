@@ -84,7 +84,7 @@ pub fn serveBenchmarkConnection(
 
     // Keep bytes belonging to the next request.
     const remaining = input.items.len - body_end;
-    std.mem.copyForwards(u8, input.items[0..remaining], input.items[body_end..]);
+    @memmove(input.items[0..remaining], input.items[body_end..]);
     input.items.len = remaining;
 
     var response = bridge_io.Response{};

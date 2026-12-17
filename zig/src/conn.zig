@@ -964,7 +964,7 @@ fn finishExchange(reactor: *Reactor, conn: *Conn) void {
     const consumed = conn.body_span;
     const remaining = conn.in.items.len - consumed;
     if (remaining != 0) {
-        std.mem.copyForwards(u8, conn.in.items[0..remaining], conn.in.items[consumed..]);
+        @memmove(conn.in.items[0..remaining], conn.in.items[consumed..]);
     }
     conn.in.items.len = remaining;
 

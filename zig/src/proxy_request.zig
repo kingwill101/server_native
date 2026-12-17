@@ -90,7 +90,7 @@ pub fn progressRequest(allocator: std.mem.Allocator, server: anytype, request: *
             try queueOutgoing(allocator, request, payload);
             request.outgoing_body = count;
             const remaining = request.body.items.len - count;
-            std.mem.copyForwards(u8, request.body.items[0..remaining], request.body.items[count..]);
+            @memmove(request.body.items[0..remaining], request.body.items[count..]);
             request.body.items.len = remaining;
         } else if (request.ended) {
             var end: [2]u8 = undefined;

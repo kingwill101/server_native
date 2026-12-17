@@ -258,7 +258,11 @@ final class _BridgeHttpHeaders implements HttpHeaders {
   @override
   void add(String name, Object value, {bool preserveHeaderCase = false}) {
     final normalized = _normalize(name);
-    final values = _headers.putIfAbsent(normalized, () => <String>[]);
+    var values = _headers[normalized];
+    if (values == null) {
+      values = <String>[];
+      _headers[normalized] = values;
+    }
     var addedCount = 0;
     if (value is Iterable<Object?> && value is! String) {
       for (final item in value) {
