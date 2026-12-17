@@ -36,7 +36,8 @@ pub const ExchangeBits = packed struct(u64) {
     /// `remote_addr` holds the 16 bytes of an IPv6 address, not the 4 of
     /// an IPv4 one.
     remote_v6: bool,
-    _: u11 = 0,
+    /// Reactor slot of the connection (memo key for Dart).
+    slot: u11 = 0,
 };
 
 comptime {
@@ -48,7 +49,7 @@ comptime {
     std.debug.assert(@bitOffsetOf(ExchangeBits, "body_streamed") == 49);
     std.debug.assert(@bitOffsetOf(ExchangeBits, "dart") == 50);
     std.debug.assert(@bitOffsetOf(ExchangeBits, "remote_v6") == 52);
-    std.debug.assert(@bitOffsetOf(ExchangeBits, "_") == 53);
+    std.debug.assert(@bitOffsetOf(ExchangeBits, "slot") == 53);
 }
 
 /// What Dart sees for one exchange. Offsets are into `head`. Pointers are

@@ -86,6 +86,7 @@ abstract final class TickBits {
   static const keepAlive = 48;
   static const bodyStreamed = 49;
   static const remoteV6 = 52;
+  static const slot = 53;
 }
 
 /// Method ids in TickExchangeView.bits (conn.zig methodId table).

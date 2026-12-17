@@ -384,6 +384,7 @@ fn dispatchReady(reactor: *Reactor, conn: *Conn) Flow {
     conn.view.bits.version = conn.head_version;
     conn.view.bits.keep_alive = conn.keep_alive;
     conn.view.bits.body_streamed = streamed;
+    conn.view.bits.slot = @intCast(conn.slot & 0x7ff);
     conn.view.head = conn.in.items.ptr;
     conn.view.head_len = @intCast(conn.header_len);
     conn.view.target_off = conn.target_off;

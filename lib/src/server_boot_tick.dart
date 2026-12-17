@@ -265,17 +265,47 @@ NativeDirectRequest _tickRequestFromView(
   );
 }
 
-/// Head fields of a tick view, copied out synchronously.
-({
+typedef _TickHeadParts = ({
   String method,
   String target,
   List<MapEntry<String, String>> headers,
   String authority,
   int version,
-})
-_tickViewParts(ffi.Pointer<TickExchangeView> viewPtr) {
+});
+
+/// Per-slot memo of the last no-body-sized head and its decoded parts:
+/// keep-alive clients repeat the same head bytes, and a byte match
+/// (the only sound key) skips re-decoding every slice. Borrowed head
+/// bytes are copied once on store; slot ids wrap at 2048 and stale
+/// entries simply miss on compare, so sharing across reactors is safe.
+final Map<int, (Uint8List, _TickHeadParts)> _tickHeadMemo = {};
+
+bool _tickBytesEqual(Uint8List a, Uint8List b) {
+  final da = ByteData.sublistView(a);
+  final db = ByteData.sublistView(b);
+  var i = 0;
+  for (; i + 8 <= a.length; i += 8) {
+    if (da.getUint64(i, Endian.little) != db.getUint64(i, Endian.little)) {
+      return false;
+    }
+  }
+  for (; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+/// Head fields of a tick view, copied out synchronously.
+_TickHeadParts _tickViewParts(ffi.Pointer<TickExchangeView> viewPtr) {
   final view = viewPtr.ref;
   final head = view.head.asTypedList(view.headLen);
+  final slot = (view.bits >> TickBits.slot) & 0x7ff;
+  final memo = _tickHeadMemo[slot];
+  if (memo != null &&
+      memo.$1.length == head.length &&
+      _tickBytesEqual(memo.$1, head)) {
+    return memo.$2;
+  }
 
   String decodeSlice(int offset, int length) {
     final view = Uint8List.sublistView(head, offset, offset + length);
@@ -332,13 +362,17 @@ _tickViewParts(ffi.Pointer<TickExchangeView> viewPtr) {
     headers.add(MapEntry(name, value));
   }
 
-  return (
+  final parts = (
     method: method,
     target: target,
     headers: headers,
     authority: authority,
     version: (view.bits >> TickBits.version) & 0xff,
   );
+  if (head.length <= 512) {
+    _tickHeadMemo[slot] = (Uint8List.fromList(head), parts);
+  }
+  return parts;
 }
 
 /// Inline body bytes of a tick view as a one-chunk stream (copied).
