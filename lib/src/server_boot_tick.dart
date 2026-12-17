@@ -257,13 +257,13 @@ _tickViewParts(ffi.Pointer<TickExchangeView> viewPtr) {
   final view = viewPtr.ref;
   final head = view.head.asTypedList(view.headLen);
 
-  String decodeSlice(int offset, int length) =>
-      utf8.decode(head.sublist(offset, offset + length), allowMalformed: true);
+  String decodeSlice(int offset, int length) => utf8.decode(
+    Uint8List.sublistView(head, offset, offset + length),
+    allowMalformed: true,
+  );
 
   final firstSpace = head.indexOf(0x20);
-  final method = firstSpace < 0
-      ? ''
-      : utf8.decode(head.sublist(0, firstSpace), allowMalformed: true);
+  final method = firstSpace < 0 ? '' : decodeSlice(0, firstSpace);
   final target = decodeSlice(view.targetOff, view.targetLen);
 
   final headers = <MapEntry<String, String>>[];
