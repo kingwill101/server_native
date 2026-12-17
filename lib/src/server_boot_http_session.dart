@@ -4,12 +4,18 @@ part of 'server_boot.dart';
 ///
 /// This parser honors quality values (`q=`) and treats `gzip;q=0` as disabled.
 bool _acceptsGzip(HttpRequest request) {
-  final values = <String>[];
-  request.headers.forEach((name, headerValues) {
-    if (_equalsAsciiIgnoreCase(name, HttpHeaders.acceptEncodingHeader)) {
-      values.addAll(headerValues);
-    }
-  });
+  final List<String> values;
+  if (request case BridgeHttpRequest bridgeRequest) {
+    values = bridgeRequest.frameHeaderValues(HttpHeaders.acceptEncodingHeader);
+  } else {
+    final collected = <String>[];
+    request.headers.forEach((name, headerValues) {
+      if (_equalsAsciiIgnoreCase(name, HttpHeaders.acceptEncodingHeader)) {
+        collected.addAll(headerValues);
+      }
+    });
+    values = collected;
+  }
   if (values.isEmpty) {
     return false;
   }

@@ -46,6 +46,22 @@ final class BridgeStreamingHttpResponse implements HttpResponse {
     _requestAcceptsGzip = requestAcceptsGzip;
   }
 
+  /// Applies template default headers (removeAll + add semantics),
+  /// bulk-copied when the template is a bridge headers instance.
+  void applyDefaultResponseHeaders(HttpHeaders defaults) {
+    final mutable = _headers ??= _BridgeHttpHeaders();
+    if (defaults case _BridgeHttpHeaders template) {
+      mutable.applyDefaultsFrom(template);
+      return;
+    }
+    defaults.forEach((name, values) {
+      mutable.removeAll(name);
+      for (final value in values) {
+        mutable.add(name, value);
+      }
+    });
+  }
+
   @override
   int statusCode = HttpStatus.ok;
 

@@ -58,6 +58,19 @@ final class BridgeHttpRequest extends Stream<Uint8List> implements HttpRequest {
     stripTransferEncoding: _stripTransferEncoding,
   );
 
+  /// Raw frame values for headers named [name] (case-insensitive),
+  /// without building the headers map. Internal fast path for policy
+  /// checks that run per request.
+  List<String> frameHeaderValues(String name) {
+    final values = <String>[];
+    for (var i = 0; i < _frame.headerCount; i++) {
+      if (_equalsAsciiIgnoreCase(_frame.headerNameAt(i), name)) {
+        values.add(_frame.headerValueAt(i));
+      }
+    }
+    return values;
+  }
+
   @override
   int get contentLength {
     final headers = _headers;

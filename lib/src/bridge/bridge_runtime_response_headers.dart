@@ -421,6 +421,24 @@ final class _BridgeHttpHeaders implements HttpHeaders {
     return offset;
   }
 
+  /// Replaces each header in [template] with a copy of its values,
+  /// mirroring removeAll + add per entry (names normalized, values
+  /// copied so later mutation cannot alias the template).
+  void applyDefaultsFrom(_BridgeHttpHeaders template) {
+    for (final entry in template._headers.entries) {
+      final key = entry.key;
+      final values = entry.value;
+      final previous = _headers[key];
+      if (previous != null) {
+        _flattenedHeaderValueCount -= previous.length;
+      }
+      _headers[key] = List<String>.of(values);
+      _originalNames[key] = key;
+      _flattenedHeaderValueCount += values.length;
+      _updateComputedFields(key);
+    }
+  }
+
   /// Appends all header pairs to growable lists (single pass; for hot
   /// streaming paths that would otherwise count, allocate, then fill).
   void appendFlattenedHeaderPairs(
