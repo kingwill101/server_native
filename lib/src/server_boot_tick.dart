@@ -284,6 +284,13 @@ bool _tickBytesEqual(Uint8List a, Uint8List b) {
   final da = ByteData.sublistView(a);
   final db = ByteData.sublistView(b);
   var i = 0;
+  for (; i + 16 <= a.length; i += 16) {
+    if (da.getUint64(i, Endian.little) != db.getUint64(i, Endian.little) ||
+        da.getUint64(i + 8, Endian.little) !=
+            db.getUint64(i + 8, Endian.little)) {
+      return false;
+    }
+  }
   for (; i + 8 <= a.length; i += 8) {
     if (da.getUint64(i, Endian.little) != db.getUint64(i, Endian.little)) {
       return false;

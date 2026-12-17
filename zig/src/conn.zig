@@ -293,26 +293,33 @@ fn parseHead(conn: *Conn) !void {
             .value_off = @intCast(@intFromPtr(value_trimmed.ptr) - @intFromPtr(conn.in.items.ptr)),
             .value_len = @intCast(value_trimmed.len),
         }) catch return error.OutOfMemory;
-        if (proxy_http1.asciiEqualIgnoreCase(name_raw, "content-length")) {
-            if (!seen_cl) {
-                seen_cl = true;
-                content_length = std.fmt.parseUnsigned(usize, value_trimmed, 10) catch return error.InvalidContentLength;
-            }
-        } else if (proxy_http1.asciiEqualIgnoreCase(name_raw, "transfer-encoding")) {
-            te_present = true;
-            var tokens = std.mem.splitScalar(u8, value_trimmed, ',');
-            while (tokens.next()) |token| {
-                const normalized = proxy_http1.trim(token);
-                if (normalized.len != 0) te_last = normalized;
-            }
-        } else if (proxy_http1.asciiEqualIgnoreCase(name_raw, "connection")) {
-            conn_seen = true;
-            conn_empty = value_trimmed.len == 0;
-            conn_close = proxy_http1.containsToken(value_trimmed, "close");
-            conn_keep = proxy_http1.containsToken(value_trimmed, "keep-alive");
-            if (proxy_http1.containsToken(value_trimmed, "upgrade")) saw_upgrade_token = true;
-        } else if (proxy_http1.asciiEqualIgnoreCase(name_raw, "upgrade") and value_trimmed.len != 0) {
-            upgrade = true;
+        // Length dispatch first: at most one candidate name per length.
+        switch (name_raw.len) {
+            14 => if (proxy_http1.asciiEqualIgnoreCase(name_raw, "content-length")) {
+                if (!seen_cl) {
+                    seen_cl = true;
+                    content_length = std.fmt.parseUnsigned(usize, value_trimmed, 10) catch return error.InvalidContentLength;
+                }
+            },
+            17 => if (proxy_http1.asciiEqualIgnoreCase(name_raw, "transfer-encoding")) {
+                te_present = true;
+                var tokens = std.mem.splitScalar(u8, value_trimmed, ',');
+                while (tokens.next()) |token| {
+                    const normalized = proxy_http1.trim(token);
+                    if (normalized.len != 0) te_last = normalized;
+                }
+            },
+            10 => if (proxy_http1.asciiEqualIgnoreCase(name_raw, "connection")) {
+                conn_seen = true;
+                conn_empty = value_trimmed.len == 0;
+                conn_close = proxy_http1.containsToken(value_trimmed, "close");
+                conn_keep = proxy_http1.containsToken(value_trimmed, "keep-alive");
+                if (proxy_http1.containsToken(value_trimmed, "upgrade")) saw_upgrade_token = true;
+            },
+            7 => if (value_trimmed.len != 0 and proxy_http1.asciiEqualIgnoreCase(name_raw, "upgrade")) {
+                upgrade = true;
+            },
+            else => {},
         }
     }
     // Request framing is indeterminate unless the final coding is chunked.

@@ -222,6 +222,9 @@ pub fn trim(value: []const u8) []const u8 {
 
 pub fn asciiEqualIgnoreCase(left: []const u8, right: []const u8) bool {
     if (left.len != right.len) return false;
+    // Exact match first: most header names arrive already lowercase,
+    // and memcmp beats the per-char case fold on that path.
+    if (std.mem.eql(u8, left, right)) return true;
     for (left, right) |a, b| {
         if (std.ascii.toLower(a) != std.ascii.toLower(b)) return false;
     }
