@@ -536,10 +536,11 @@ NativeProxyServer _startNativeDirectProxy({
   if (tickCapable && tickHandler != null) {
     _startTickDrain(
       proxyRef,
-      onExchange: (viewPtr, streamedBody, {feed}) => _handleTickExchange(
+      onExchange: (viewPtr, view, streamedBody, {feed}) => _handleTickExchange(
         proxyRef,
         tickHandler,
         viewPtr,
+        view,
         streamedBody: streamedBody,
         feed: feed,
         http3Port: http3Port,
@@ -556,14 +557,16 @@ NativeProxyServer _startNativeDirectProxy({
     _startTickDrain(
       proxyRef,
       feedAlways: true,
-      onExchange: (viewPtr, streamedBody, {feed}) => _handleTickHttpExchange(
-        proxyRef,
-        handleStream,
-        viewPtr,
-        streamedBody: streamedBody,
-        feed: feed,
-        http3Port: http3Port,
-      ),
+      onExchange: (viewPtr, view, streamedBody, {feed}) =>
+          _handleTickHttpExchange(
+            proxyRef,
+            handleStream,
+            viewPtr,
+            view,
+            streamedBody: streamedBody,
+            feed: feed,
+            http3Port: http3Port,
+          ),
       onSocketOpened: onSocketOpened,
       onRequestStarted: onRequestStarted,
       onRequestCompleted: onRequestCompleted,

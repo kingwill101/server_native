@@ -29,6 +29,30 @@ final class NativeDirectRequest {
        _headers = List<MapEntry<String, String>>.unmodifiable(headers),
        _inlineBodyBytes = inlineBodyBytes;
 
+  /// Tick-transport request whose [headers] list is already
+  /// unmodifiable and owned by the transport memo; skips the public
+  /// constructor's defensive copy.
+  NativeDirectRequest._tick({
+    required String method,
+    required String scheme,
+    required String authority,
+    required String path,
+    required String query,
+    required String protocol,
+    required List<MapEntry<String, String>> headers,
+    required this.body,
+    Uint8List? inlineBodyBytes,
+  }) : _frame = null,
+       _payload = null,
+       _method = method,
+       _scheme = scheme,
+       _authority = authority,
+       _path = path,
+       _query = query,
+       _protocol = protocol,
+       _headers = headers,
+       _inlineBodyBytes = inlineBodyBytes;
+
   NativeDirectRequest._fromFrame(this._frame, this.body)
     : _payload = null,
       _inlineBodyBytes = null,

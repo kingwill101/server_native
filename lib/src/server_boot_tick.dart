@@ -19,6 +19,7 @@ part of 'server_boot.dart';
 /// the exchange is done.
 typedef _TickExchangeHandler = Future<void> Function(
   ffi.Pointer<TickExchangeView> viewPtr,
+  TickExchangeView view,
   Stream<Uint8List>? streamedBody, {
   _TickBodyFeed? feed,
 });
@@ -83,6 +84,7 @@ void _startTickDrain(
             _runTickExchange(
               onExchange,
               viewPtr,
+              viewRef,
               streamedBody,
               feed,
               feeds,
@@ -121,6 +123,7 @@ void _startTickDrain(
 Future<void> _runTickExchange(
   _TickExchangeHandler onExchange,
   ffi.Pointer<TickExchangeView> viewPtr,
+  TickExchangeView view,
   Stream<Uint8List>? streamedBody,
   _TickBodyFeed? feed,
   List<_TickBodyFeed?> feeds,
@@ -131,7 +134,7 @@ Future<void> _runTickExchange(
   void Function()? onSocketClosed,
 ) async {
   try {
-    await onExchange(viewPtr, streamedBody, feed: feed);
+    await onExchange(viewPtr, view, streamedBody, feed: feed);
   } catch (error, stack) {
     stderr.writeln('[server_native] tick exchange failed: $error\n$stack');
   } finally {
@@ -153,14 +156,14 @@ Future<void> _runTickExchange(
 Future<void> _handleTickExchange(
   NativeProxyServer proxy,
   NativeDirectHandler handler,
-  ffi.Pointer<TickExchangeView> viewPtr, {
+  ffi.Pointer<TickExchangeView> viewPtr,
+  TickExchangeView view, {
   Stream<Uint8List>? streamedBody,
   _TickBodyFeed? feed,
   int http3Port = 0,
 }) async {
-  final view = viewPtr.ref;
   final keepAlive = ((view.bits >> TickBits.keepAlive) & 1) != 0;
-  final request = _tickRequestFromView(viewPtr, streamedBody: streamedBody);
+  final request = _tickRequestFromView(view, streamedBody: streamedBody);
   BridgeResponseFrame frame;
   try {
     final response = await handler(request);
@@ -257,25 +260,24 @@ Future<void> _streamTickResponse(
 /// respond); inline bodies copy too, while [streamedBody] (early
 /// dispatch) replaces the body with the pull-fed stream.
 NativeDirectRequest _tickRequestFromView(
-  ffi.Pointer<TickExchangeView> viewPtr, {
+  TickExchangeView view, {
   Stream<Uint8List>? streamedBody,
 }) {
-  final parts = _tickViewParts(viewPtr);
-  final view = viewPtr.ref;
+  final parts = _tickViewParts(view);
   final bodyLength = view.bodyLen;
   final bodyBytes =
       streamedBody != null || bodyLength == 0 || view.body == ffi.nullptr
       ? Uint8List(0)
       : Uint8List.fromList(view.body.asTypedList(bodyLength));
 
-  return NativeDirectRequest(
+  return NativeDirectRequest._tick(
     method: parts.method,
     scheme: 'http',
     authority: parts.authority,
     path: parts.path,
     query: parts.query,
     protocol: parts.version == 0 ? '1.0' : '1.1',
-    headers: parts.headers,
+    headers: UnmodifiableListView(parts.headers),
     inlineBodyBytes: streamedBody == null ? bodyBytes : null,
     body:
         streamedBody ??
@@ -328,8 +330,7 @@ bool _tickBytesEqual(Uint8List a, Uint8List b) {
 }
 
 /// Head fields of a tick view, copied out synchronously.
-_TickHeadParts _tickViewParts(ffi.Pointer<TickExchangeView> viewPtr) {
-  final view = viewPtr.ref;
+_TickHeadParts _tickViewParts(TickExchangeView view) {
   final head = view.head.asTypedList(view.headLen);
   final slot = (view.bits >> TickBits.slot) & 0x7ff;
   final memo = _tickHeadMemo[slot];
@@ -462,6 +463,14 @@ Future<BridgeResponseFrame> _tickFrameFromResponse(
   );
 }
 
+final _tickEntryPrefixCache = Expando<Uint8List>();
+final _tickEntryValueCache = Expando<Uint8List>();
+
+int _putBytes(Uint8List out, int offset, Uint8List slice) {
+  out.setRange(offset, offset + slice.length, slice);
+  return offset + slice.length;
+}
+
 /// Serializes a response frame to full HTTP/1.1 wire bytes, mirroring
 /// Zig's appendHttpResponse (proxy_http1.zig) so tick and queued modes
 /// emit identical bytes: handler headers verbatim, content-length and
@@ -471,13 +480,14 @@ Future<BridgeResponseFrame> _tickFrameFromResponse(
   required bool keepAlive,
   int http3Port = 0,
 }) {
-  final buf = BytesBuilder(copy: false)
-    ..add(_tickStatusLineBytes(frame.status));
+  final headers = frame.headers;
+  final statusBytes = _tickStatusLineBytes(frame.status);
   var hasLength = false;
   var hasConnection = false;
   var hasAltSvc = false;
   var handlerClose = false;
-  for (final header in frame.headers) {
+  var total = statusBytes.length + 2 + frame.bodyBytes.length;
+  for (final header in headers) {
     final key = header.key;
     final keyLength = key.length;
     if (keyLength == 14 &&
@@ -492,27 +502,62 @@ Future<BridgeResponseFrame> _tickFrameFromResponse(
       hasConnection = true;
       handlerClose = _tickHasCloseToken(header.value);
     }
-    buf
-      ..add(_tickHeaderPrefixBytes(key))
-      ..add(_tickHeaderValueBytes(header.value))
-      ..add(_tickCrlf);
+    total +=
+        (_tickEntryPrefixCache[header] ??= _tickHeaderPrefixBytes(key)).length +
+        (_tickEntryValueCache[header] ??= _tickHeaderValueBytes(
+          header.value,
+        )).length +
+        2;
   }
+  Uint8List? lengthValueBytes;
   if (!hasLength) {
-    buf
-      ..add(_tickHeaderPrefixBytes('content-length'))
-      ..add(_tickHeaderValueBytes('${frame.bodyBytes.length}'))
-      ..add(_tickCrlf);
+    lengthValueBytes = _tickHeaderValueBytes('${frame.bodyBytes.length}');
+    total +=
+        _tickHeaderPrefixBytes('content-length').length +
+        lengthValueBytes.length +
+        2;
   }
   if (!hasConnection) {
-    buf.add(keepAlive ? _tickKeepAliveBytes : _tickCloseBytes);
+    total += (keepAlive ? _tickKeepAliveBytes : _tickCloseBytes).length;
   }
+  Uint8List? altSvcBytes;
   if (http3Port > 0 && !hasAltSvc) {
-    buf.add(utf8.encode('alt-svc: h3=":$http3Port"; ma=86400\r\n'));
+    altSvcBytes = utf8.encode('alt-svc: h3=":$http3Port"; ma=86400\r\n');
+    total += altSvcBytes.length;
   }
-  buf
-    ..add(_tickCrlf)
-    ..add(frame.bodyBytes);
-  return (wire: buf.takeBytes(), handlerClose: handlerClose);
+  final out = Uint8List(total);
+  var offset = _putBytes(out, 0, statusBytes);
+  for (final header in headers) {
+    offset = _putBytes(
+      out,
+      offset,
+      _tickEntryPrefixCache[header] ??= _tickHeaderPrefixBytes(header.key),
+    );
+    offset = _putBytes(
+      out,
+      offset,
+      _tickEntryValueCache[header] ??= _tickHeaderValueBytes(header.value),
+    );
+    offset = _putBytes(out, offset, _tickCrlf);
+  }
+  if (!hasLength) {
+    offset = _putBytes(out, offset, _tickHeaderPrefixBytes('content-length'));
+    offset = _putBytes(out, offset, lengthValueBytes!);
+    offset = _putBytes(out, offset, _tickCrlf);
+  }
+  if (!hasConnection) {
+    offset = _putBytes(
+      out,
+      offset,
+      keepAlive ? _tickKeepAliveBytes : _tickCloseBytes,
+    );
+  }
+  if (altSvcBytes != null) {
+    offset = _putBytes(out, offset, altSvcBytes);
+  }
+  offset = _putBytes(out, offset, _tickCrlf);
+  _putBytes(out, offset, frame.bodyBytes);
+  return (wire: out, handlerClose: handlerClose);
 }
 
 /// Allocation-free scan for a `close` token in a Connection value.
@@ -807,15 +852,15 @@ void _pullTickBody(
 Future<void> _handleTickHttpExchange(
   NativeProxyServer proxy,
   _BridgeHandleStream handleStream,
-  ffi.Pointer<TickExchangeView> viewPtr, {
+  ffi.Pointer<TickExchangeView> viewPtr,
+  TickExchangeView view, {
   Stream<Uint8List>? streamedBody,
   _TickBodyFeed? feed,
   int http3Port = 0,
 }) async {
-  final view = viewPtr.ref;
   final keepAlive = ((view.bits >> TickBits.keepAlive) & 1) != 0;
   final http10 = ((view.bits >> TickBits.version) & 0xff) == 0;
-  final parts = _tickViewParts(viewPtr);
+  final parts = _tickViewParts(view);
   final frame = BridgeRequestFrame(
     method: parts.method,
     scheme: 'http',
