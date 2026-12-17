@@ -10,12 +10,46 @@ final _jsonCache = <(int, int), Uint8List>{};
 final _jsonGzipCache = <(int, int), Uint8List>{};
 
 int _sumQuery(Uri uri) {
+  final query = uri.query;
+  if (query.contains('%')) {
+    // Percent-encoded values need real decoding; arena traffic is
+    // plain, so this is only a correctness fallback.
+    var sum = 0;
+    for (final value in uri.queryParameters.values) {
+      final parsed = int.tryParse(value);
+      if (parsed != null) sum += parsed;
+    }
+    return sum;
+  }
   var sum = 0;
-  for (final value in uri.queryParameters.values) {
-    final parsed = int.tryParse(value);
-    if (parsed != null) sum += parsed;
+  var start = 0;
+  while (start < query.length) {
+    var end = query.indexOf('&', start);
+    if (end < 0) end = query.length;
+    final eq = query.indexOf('=', start);
+    final valueStart = (eq >= 0 && eq < end) ? eq + 1 : end;
+    sum += _parseQueryInt(query, valueStart, end) ?? 0;
+    start = end + 1;
   }
   return sum;
+}
+
+int? _parseQueryInt(String query, int start, int end) {
+  if (end - start > 18) return int.tryParse(query.substring(start, end));
+  var i = start;
+  var negative = false;
+  if (i < end && query.codeUnitAt(i) == 0x2d) {
+    negative = true;
+    i++;
+  }
+  if (i >= end) return null;
+  var value = 0;
+  for (; i < end; i++) {
+    final digit = query.codeUnitAt(i) - 0x30;
+    if (digit < 0 || digit > 9) return null;
+    value = value * 10 + digit;
+  }
+  return negative ? -value : value;
 }
 
 int _bodyValue(List<int> bytes) {
