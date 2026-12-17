@@ -121,6 +121,7 @@ Future<_RunningProxy> _startNativeProxy({
     required Future<void> Function(BridgeResponseFrame) onResponseStart,
     required Future<void> Function(Uint8List) onResponseChunk,
     void Function(BridgeDetachedSocket)? onDetachedSocket,
+    bool bufferUntilClose = false,
   }) => handleStream(
     frame: frame,
     bodyStream: bodyStream,
@@ -140,6 +141,7 @@ Future<_RunningProxy> _startNativeProxy({
       );
       onDetachedSocket?.call(socket);
     },
+    bufferUntilClose: bufferUntilClose,
   );
 
   final directPayloadHandler = handlePayload;

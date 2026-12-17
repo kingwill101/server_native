@@ -53,7 +53,10 @@ Future<void> _handleDirectStream(
   required Future<void> Function(BridgeResponseFrame frame) onResponseStart,
   required Future<void> Function(Uint8List chunkBytes) onResponseChunk,
   void Function(BridgeDetachedSocket detachedSocket)? onDetachedSocket,
+  bool bufferUntilClose = false,
 }) async {
+  // bufferUntilClose only applies to the streaming-response path;
+  // direct responses are already complete when the handler returns.
   var responseStarted = false;
   try {
     final request = _toDirectRequest(frame, bodyStream);

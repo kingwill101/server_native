@@ -53,7 +53,7 @@ void _startTickDrain(
         final (views: views, pending: pending) = proxy.tickReactor(
           reactor,
           waitUs: 0,
-          maxViews: 64,
+          maxViews: 256,
         );
         for (final viewPtr in views) {
           final viewRef = viewPtr.ref;
@@ -850,6 +850,7 @@ Future<void> _handleTickHttpExchange(
     await handleStream(
       frame: frame,
       bodyStream: requestBody.stream,
+      bufferUntilClose: true,
       onDetachedSocket: (socket) {
         state.detachedSocket = socket;
         state.flushBufferedChunksToDetachedSocket();

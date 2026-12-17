@@ -151,7 +151,7 @@ final class _BridgeHttpHeaders implements HttpHeaders {
   @override
   set contentType(ContentType? value) {
     _contentType = value;
-    if (value != null && identical(value, _cachedToStringInstance)) {
+    if (value != null && value == _cachedToStringInstance) {
       _setSingleValue(HttpHeaders.contentTypeHeader, _cachedToStringValue);
       return;
     }

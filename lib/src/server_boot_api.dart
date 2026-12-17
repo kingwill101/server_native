@@ -15,4 +15,5 @@ typedef _BridgeHandleStream = Future<void> Function({
   required Future<void> Function(BridgeResponseFrame frame) onResponseStart,
   required Future<void> Function(Uint8List chunkBytes) onResponseChunk,
   void Function(BridgeDetachedSocket detachedSocket)? onDetachedSocket,
+  bool bufferUntilClose,
 });

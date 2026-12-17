@@ -381,6 +381,7 @@ Future<void> serveNativeDirect(
           required onResponseStart,
           required onResponseChunk,
           onDetachedSocket,
+          bufferUntilClose = false,
         }) => _handleDirectStream(
           handler,
           frame: frame,
@@ -388,6 +389,7 @@ Future<void> serveNativeDirect(
           onResponseStart: onResponseStart,
           onResponseChunk: onResponseChunk,
           onDetachedSocket: onDetachedSocket,
+          bufferUntilClose: bufferUntilClose,
         ),
   );
 }
@@ -451,6 +453,7 @@ Future<void> serveSecureNativeDirect(
           required onResponseStart,
           required onResponseChunk,
           onDetachedSocket,
+          bufferUntilClose = false,
         }) => _handleDirectStream(
           handler,
           frame: frame,
@@ -458,6 +461,7 @@ Future<void> serveSecureNativeDirect(
           onResponseStart: onResponseStart,
           onResponseChunk: onResponseChunk,
           onDetachedSocket: onDetachedSocket,
+          bufferUntilClose: bufferUntilClose,
         ),
   );
 }

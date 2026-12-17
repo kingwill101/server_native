@@ -8,8 +8,10 @@ final class BridgeStreamingHttpResponse implements HttpResponse {
     required String requestMethod,
     required BridgeConnectionInfo connectionInfo,
     void Function(BridgeDetachedSocket detachedSocket)? onDetachedSocket,
+    bool bufferUntilClose = false,
   }) : _connectionInfo = connectionInfo,
        _onDetachedSocket = onDetachedSocket,
+       _bufferUntilClose = bufferUntilClose,
        _isHeadRequest = _equalsAsciiIgnoreCase(requestMethod, 'HEAD');
 
   final Future<void> Function(BridgeResponseFrame frame) onStart;
@@ -31,6 +33,8 @@ final class BridgeStreamingHttpResponse implements HttpResponse {
   bool _requestAcceptsGzip = false;
   bool _compressBody = false;
   BytesBuilder? _compressionBuffer;
+  final bool _bufferUntilClose;
+  BytesBuilder? _bodyBuffer;
   final BridgeConnectionInfo _connectionInfo;
   final void Function(BridgeDetachedSocket detachedSocket)? _onDetachedSocket;
   final bool _isHeadRequest;
@@ -105,8 +109,15 @@ final class BridgeStreamingHttpResponse implements HttpResponse {
     }
     final chunk = data is Uint8List ? data : Uint8List.fromList(data);
     _enqueueWrite(() async {
-      await _ensureStarted();
       _validateContentLengthOnAdd(chunk.length);
+      if (_lazyActive) {
+        (_bodyBuffer ??= BytesBuilder(copy: false)).add(chunk);
+        if (_bodyBuffer!.length > 32768) {
+          await _flushBufferedLocked();
+        }
+        return;
+      }
+      await _ensureStarted();
       if (_compressBody) {
         (_compressionBuffer ??= BytesBuilder(copy: false)).add(chunk);
         return;
@@ -121,7 +132,7 @@ final class BridgeStreamingHttpResponse implements HttpResponse {
     // Emit response start as soon as body streaming begins so the Zig side
     // can flush status/headers even if first body chunk arrives later.
     _enqueueWrite(() async {
-      await _ensureStarted();
+      await _flushBufferedLocked();
     });
     await _pendingWrite;
     await for (final chunk in stream) {
@@ -143,7 +154,7 @@ final class BridgeStreamingHttpResponse implements HttpResponse {
     if (_closed) return;
     _closed = true;
     _enqueueWrite(() async {
-      await _ensureStarted();
+      await _flushBufferedLocked();
       _validateContentLengthOnClose();
       if (_compressBody) {
         final buffered = _compressionBuffer?.takeBytes() ?? Uint8List(0);
@@ -196,7 +207,36 @@ final class BridgeStreamingHttpResponse implements HttpResponse {
   void writeln([Object? object = '']) => write('$object\n');
 
   @override
-  Future<void> flush() async => _pendingWrite;
+  Future<void> flush() async {
+    if (_bodyBuffer != null) {
+      _enqueueWrite(() async {
+        await _flushBufferedLocked();
+      });
+    }
+    return _pendingWrite;
+  }
+
+  bool get _lazyActive => _bufferUntilClose && bufferOutput && !_started;
+
+  /// Starts the response if needed and sends any lazily buffered body
+  /// as one chunk (gzipped whole when compression applies and the
+  /// response had not started yet, matching close-time compression).
+  Future<void> _flushBufferedLocked() async {
+    final buffered = _bodyBuffer?.takeBytes();
+    _bodyBuffer = null;
+    final wasStarted = _started;
+    await _ensureStarted();
+    if (buffered == null || buffered.isEmpty) return;
+    if (_compressBody) {
+      if (wasStarted) {
+        (_compressionBuffer ??= BytesBuilder(copy: false)).add(buffered);
+      } else {
+        await onChunk(Uint8List.fromList(gzip.encode(buffered)));
+      }
+      return;
+    }
+    await onChunk(buffered);
+  }
 
   @override
   Future<void> redirect(
@@ -215,6 +255,12 @@ final class BridgeStreamingHttpResponse implements HttpResponse {
       throw StateError('Response socket has already been detached');
     }
     _detachedWriteHeaders = writeHeaders;
+    if (_bodyBuffer != null) {
+      _enqueueWrite(() async {
+        await _flushBufferedLocked();
+      });
+      await _pendingWrite;
+    }
     final detached = await _createDetachedSocketPair();
     _detachedSocket = detached;
     _onDetachedSocket?.call(detached);
