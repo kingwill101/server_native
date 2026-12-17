@@ -417,6 +417,33 @@ final class _BridgeHttpHeaders implements HttpHeaders {
     return offset;
   }
 
+  /// Appends all header pairs to growable lists (single pass; for hot
+  /// streaming paths that would otherwise count, allocate, then fill).
+  void appendFlattenedHeaderPairs(
+    List<String> headerNames,
+    List<String> headerValues,
+  ) {
+    for (final entry in _headers.entries) {
+      if (entry.key == HttpHeaders.transferEncodingHeader) {
+        continue;
+      }
+      final originalName = _originalNames[entry.key] ?? entry.key;
+      final values = entry.value;
+      if (values.isEmpty) {
+        continue;
+      }
+      if (_shouldFoldHeader(entry.key)) {
+        headerNames.add(originalName);
+        headerValues.add(values.length == 1 ? values.first : values.join(', '));
+        continue;
+      }
+      for (final value in values) {
+        headerNames.add(originalName);
+        headerValues.add(value);
+      }
+    }
+  }
+
   @pragma('vm:prefer-inline')
   bool _shouldFoldHeader(String normalizedName) {
     return !_noFolding.contains(normalizedName);

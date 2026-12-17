@@ -242,30 +242,15 @@ final class BridgeStreamingHttpResponse implements HttpResponse {
 
     final bridgeHeaders = _headers;
     final cookies = _cookies;
-    final headerCount =
-        (bridgeHeaders?.flattenedHeaderPairCount ?? 0) + (cookies?.length ?? 0);
-    final headerNames = headerCount == 0
-        ? const <String>[]
-        : List<String>.filled(headerCount, '', growable: false);
-    final headerValues = headerCount == 0
-        ? const <String>[]
-        : List<String>.filled(headerCount, '', growable: false);
-
-    if (headerCount != 0) {
-      var offset = 0;
-      if (bridgeHeaders != null) {
-        offset = bridgeHeaders.writeFlattenedHeaderPairs(
-          headerNames,
-          headerValues,
-          offset,
-        );
-      }
-      if (cookies != null) {
-        for (final cookie in cookies) {
-          headerNames[offset] = HttpHeaders.setCookieHeader;
-          headerValues[offset] = cookie.toString();
-          offset++;
-        }
+    final headerNames = <String>[];
+    final headerValues = <String>[];
+    if (bridgeHeaders != null) {
+      bridgeHeaders.appendFlattenedHeaderPairs(headerNames, headerValues);
+    }
+    if (cookies != null) {
+      for (final cookie in cookies) {
+        headerNames.add(HttpHeaders.setCookieHeader);
+        headerValues.add(cookie.toString());
       }
     }
 

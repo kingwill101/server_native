@@ -437,12 +437,7 @@ bool _tickHasCloseToken(String value) {
   required bool suppressBody,
   int http3Port = 0,
 }) {
-  final buf = StringBuffer()
-    ..write('HTTP/1.1 ')
-    ..write(status)
-    ..write(' ')
-    ..write(_tickReasonPhrase(status))
-    ..write('\r\n');
+  final buf = BytesBuilder(copy: false)..add(_tickStatusLineBytes(status));
   var hasLength = false;
   var hasConnection = false;
   var hasAltSvc = false;
@@ -469,34 +464,53 @@ bool _tickHasCloseToken(String value) {
       hasLength = true;
     }
     buf
-      ..write(header.key)
-      ..write(': ')
-      ..write(header.value)
-      ..write('\r\n');
+      ..add(_tickHeaderPrefixBytes(header.key))
+      ..add(utf8.encode(header.value))
+      ..add(_tickCrlf);
   }
   final chunked = !hasLength && !suppressBody && !http10;
   if (!hasLength && !suppressBody && http10) {
     effectiveKeepAlive = false;
   }
-  if (chunked) buf.write('transfer-encoding: chunked\r\n');
+  if (chunked) buf.add(_tickChunkedBytes);
   if (!hasConnection || (!hasLength && !suppressBody && http10)) {
-    buf.write(
-      effectiveKeepAlive
-          ? 'connection: keep-alive\r\n'
-          : 'connection: close\r\n',
-    );
+    buf.add(effectiveKeepAlive ? _tickKeepAliveBytes : _tickCloseBytes);
   }
   // Mirror Zig advertiseHttp3: when an HTTP/3 listener is live and
   // the handler did not set alt-svc, advertise the server port.
   if (http3Port > 0 && !hasAltSvc) {
-    buf.write('alt-svc: h3=":$http3Port"; ma=86400\r\n');
+    buf.add(utf8.encode('alt-svc: h3=":$http3Port"; ma=86400\r\n'));
   }
-  buf.write('\r\n');
+  buf.add(_tickCrlf);
   return (
-    wire: utf8.encode(buf.toString()),
+    wire: buf.takeBytes(),
     effectiveKeepAlive: effectiveKeepAlive,
     chunked: chunked,
   );
+}
+
+final Uint8List _tickCrlf = Uint8List.fromList('\r\n'.codeUnits);
+final Uint8List _tickChunkedBytes = utf8.encode(
+  'transfer-encoding: chunked\r\n',
+);
+final Uint8List _tickKeepAliveBytes = utf8.encode('connection: keep-alive\r\n');
+final Uint8List _tickCloseBytes = utf8.encode('connection: close\r\n');
+final Map<int, Uint8List> _tickStatusLineCache = {};
+final Map<String, Uint8List> _tickHeaderPrefixCache = {};
+
+Uint8List _tickStatusLineBytes(int status) {
+  return _tickStatusLineCache[status] ??= utf8.encode(
+    'HTTP/1.1 $status ${_tickReasonPhrase(status)}\r\n',
+  );
+}
+
+Uint8List _tickHeaderPrefixBytes(String key) {
+  final cached = _tickHeaderPrefixCache[key];
+  if (cached != null) return cached;
+  if (_tickHeaderPrefixCache.length > 128) _tickHeaderPrefixCache.clear();
+  final bytes = utf8.encode('$key: ');
+  _tickHeaderPrefixCache[key] = bytes;
+  return bytes;
 }
 
 /// Whether a response to this exchange carries no body, per the
