@@ -277,10 +277,20 @@ _tickViewParts(ffi.Pointer<TickExchangeView> viewPtr) {
   final view = viewPtr.ref;
   final head = view.head.asTypedList(view.headLen);
 
-  String decodeSlice(int offset, int length) => utf8.decode(
-    Uint8List.sublistView(head, offset, offset + length),
-    allowMalformed: true,
-  );
+  String decodeSlice(int offset, int length) {
+    final view = Uint8List.sublistView(head, offset, offset + length);
+    // ASCII fast path: protocol tokens are overwhelmingly ASCII.
+    var ascii = true;
+    for (final byte in view) {
+      if (byte >= 0x80) {
+        ascii = false;
+        break;
+      }
+    }
+    return ascii
+        ? String.fromCharCodes(view)
+        : utf8.decode(view, allowMalformed: true);
+  }
 
   final firstSpace = head.indexOf(0x20);
   final method = firstSpace < 0 ? '' : decodeSlice(0, firstSpace);
