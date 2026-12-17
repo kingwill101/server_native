@@ -9,6 +9,13 @@ part of 'bridge_runtime.dart';
 final class _BridgeHttpHeaders implements HttpHeaders {
   final Map<String, List<String>> _headers = <String, List<String>>{};
   final Map<String, String> _originalNames = <String, String>{};
+
+  /// Template whose value lists are shared by [applyDefaultsFrom]
+  /// (copy-on-write: [add]/[remove] copy before mutating in place).
+  /// Sharing is only safe because template `set` replaces lists; a
+  /// template `add` during an in-flight request would be visible to
+  /// that response, matching the live-template semantics elsewhere.
+  _BridgeHttpHeaders? _sharedDefaults;
   final Set<String> _noFolding = <String>{HttpHeaders.setCookieHeader};
   int _flattenedHeaderValueCount = 0;
 
@@ -262,6 +269,9 @@ final class _BridgeHttpHeaders implements HttpHeaders {
     if (values == null) {
       values = <String>[];
       _headers[normalized] = values;
+    } else if (identical(values, _sharedDefaults?._headers[normalized])) {
+      values = List<String>.of(values);
+      _headers[normalized] = values;
     }
     var addedCount = 0;
     if (value is Iterable<Object?> && value is! String) {
@@ -296,9 +306,13 @@ final class _BridgeHttpHeaders implements HttpHeaders {
   @override
   void remove(String name, Object value) {
     final normalized = _normalize(name);
-    final values = _headers[normalized];
+    var values = _headers[normalized];
     if (values == null) {
       return;
+    }
+    if (identical(values, _sharedDefaults?._headers[normalized])) {
+      values = List<String>.of(values);
+      _headers[normalized] = values;
     }
     final toRemove = _valueToString(value);
     final before = values.length;
@@ -422,17 +436,23 @@ final class _BridgeHttpHeaders implements HttpHeaders {
   }
 
   /// Replaces each header in [template] with a copy of its values,
-  /// mirroring removeAll + add per entry (names normalized, values
-  /// copied so later mutation cannot alias the template).
+  /// mirroring removeAll + add per entry (names normalized). The
+  /// fresh-headers path shares the template's lists copy-on-write
+  /// (see [_sharedDefaults]); later applies copy.
   void applyDefaultsFrom(_BridgeHttpHeaders template) {
-    if (_headers.isEmpty && _flattenedHeaderValueCount == 0) {
+    if (_headers.isEmpty &&
+        _originalNames.isEmpty &&
+        _flattenedHeaderValueCount == 0) {
       // Fresh headers (the per-request policy path): nothing is
-      // displaced, so counts just accumulate.
+      // displaced, so counts just accumulate. Original names equal
+      // the normalized keys here, so _originalNames stays empty and
+      // lookups fall back to the key.
+      final share = _sharedDefaults == null;
+      if (share) _sharedDefaults = template;
       for (final entry in template._headers.entries) {
         final key = entry.key;
         final values = entry.value;
-        _headers[key] = List<String>.of(values);
-        _originalNames[key] = key;
+        _headers[key] = share ? values : List<String>.of(values);
         _flattenedHeaderValueCount += values.length;
         _updateComputedFields(key);
       }
