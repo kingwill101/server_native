@@ -516,28 +516,30 @@ bool _tickHasCloseToken(String value) {
   var effectiveKeepAlive = keepAlive;
   for (final header in headers) {
     final key = header.key;
-    // Exact match first: bridge header names are usually already
+    // Length dispatch first: bridge header names are usually already
     // normalized lowercase, so the ignore-case scan rarely runs.
-    if (key == 'alt-svc' || _equalsAsciiIgnoreCase(key, 'alt-svc')) {
-      hasAltSvc = true;
-    }
-    if (key == 'transfer-encoding' ||
-        _equalsAsciiIgnoreCase(key, 'transfer-encoding')) {
+    final keyLength = key.length;
+    if (keyLength == 17 &&
+        (key == 'transfer-encoding' ||
+            _equalsAsciiIgnoreCase(key, 'transfer-encoding'))) {
       continue;
-    }
-    if (key == 'connection' || _equalsAsciiIgnoreCase(key, 'connection')) {
+    } else if (keyLength == 7 &&
+        (key == 'alt-svc' || _equalsAsciiIgnoreCase(key, 'alt-svc'))) {
+      hasAltSvc = true;
+    } else if (keyLength == 10 &&
+        (key == 'connection' || _equalsAsciiIgnoreCase(key, 'connection'))) {
       hasConnection = true;
       if (_tickHasCloseToken(header.value)) {
         effectiveKeepAlive = false;
       }
-    }
-    if (key == 'content-length' ||
-        _equalsAsciiIgnoreCase(key, 'content-length')) {
+    } else if (keyLength == 14 &&
+        (key == 'content-length' ||
+            _equalsAsciiIgnoreCase(key, 'content-length'))) {
       hasLength = true;
     }
     buf
       ..add(_tickHeaderPrefixBytes(header.key))
-      ..add(utf8.encode(header.value))
+      ..add(_tickHeaderValueBytes(header.value))
       ..add(_tickCrlf);
   }
   final chunked = !hasLength && !suppressBody && !http10;
@@ -569,6 +571,16 @@ final Uint8List _tickKeepAliveBytes = utf8.encode('connection: keep-alive\r\n');
 final Uint8List _tickCloseBytes = utf8.encode('connection: close\r\n');
 final Map<int, Uint8List> _tickStatusLineCache = {};
 final Map<String, Uint8List> _tickHeaderPrefixCache = {};
+final Map<String, Uint8List> _tickHeaderValueCache = {};
+
+Uint8List _tickHeaderValueBytes(String value) {
+  final cached = _tickHeaderValueCache[value];
+  if (cached != null) return cached;
+  if (_tickHeaderValueCache.length > 256) _tickHeaderValueCache.clear();
+  final bytes = utf8.encode(value);
+  _tickHeaderValueCache[value] = bytes;
+  return bytes;
+}
 
 Uint8List _tickStatusLineBytes(int status) {
   return _tickStatusLineCache[status] ??= utf8.encode(

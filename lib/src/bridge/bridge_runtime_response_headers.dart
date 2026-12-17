@@ -425,6 +425,19 @@ final class _BridgeHttpHeaders implements HttpHeaders {
   /// mirroring removeAll + add per entry (names normalized, values
   /// copied so later mutation cannot alias the template).
   void applyDefaultsFrom(_BridgeHttpHeaders template) {
+    if (_headers.isEmpty && _flattenedHeaderValueCount == 0) {
+      // Fresh headers (the per-request policy path): nothing is
+      // displaced, so counts just accumulate.
+      for (final entry in template._headers.entries) {
+        final key = entry.key;
+        final values = entry.value;
+        _headers[key] = List<String>.of(values);
+        _originalNames[key] = key;
+        _flattenedHeaderValueCount += values.length;
+        _updateComputedFields(key);
+      }
+      return;
+    }
     for (final entry in template._headers.entries) {
       final key = entry.key;
       final values = entry.value;

@@ -108,6 +108,23 @@ final class BridgeStreamingHttpResponse implements HttpResponse {
       return;
     }
     final chunk = data is Uint8List ? data : Uint8List.fromList(data);
+    if (_lazyActive && _writeIdle) {
+      // Synchronous lazy append: no write in flight, and the append
+      // itself cannot interleave. Only the validation-free case goes
+      // inline (a declared content-length must keep its async error
+      // path through _done).
+      final declared = headers.contentLength;
+      if (declared < 0 || headers.chunkedTransferEncoding) {
+        _bytesWritten += chunk.length;
+        (_bodyBuffer ??= BytesBuilder(copy: false)).add(chunk);
+        if (_bodyBuffer!.length > 32768) {
+          _enqueueWrite(() async {
+            await _flushBufferedLocked();
+          });
+        }
+        return;
+      }
+    }
     _enqueueWrite(() async {
       _validateContentLengthOnAdd(chunk.length);
       if (_lazyActive) {
