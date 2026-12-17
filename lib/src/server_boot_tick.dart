@@ -242,7 +242,6 @@ NativeDirectRequest _tickRequestFromView(
   Stream<Uint8List>? streamedBody,
 }) {
   final parts = _tickViewParts(viewPtr);
-  final queryIndex = parts.target.indexOf('?');
   final view = viewPtr.ref;
   final bodyLength = view.bodyLen;
   final bodyBytes =
@@ -254,8 +253,8 @@ NativeDirectRequest _tickRequestFromView(
     method: parts.method,
     scheme: 'http',
     authority: parts.authority,
-    path: queryIndex < 0 ? parts.target : parts.target.substring(0, queryIndex),
-    query: queryIndex < 0 ? '' : parts.target.substring(queryIndex + 1),
+    path: parts.path,
+    query: parts.query,
     protocol: parts.version == 0 ? '1.0' : '1.1',
     headers: parts.headers,
     body:
@@ -269,6 +268,8 @@ NativeDirectRequest _tickRequestFromView(
 typedef _TickHeadParts = ({
   String method,
   String target,
+  String path,
+  String query,
   List<MapEntry<String, String>> headers,
   String authority,
   int version,
@@ -370,9 +371,12 @@ _TickHeadParts _tickViewParts(ffi.Pointer<TickExchangeView> viewPtr) {
     headers.add(MapEntry(name, value));
   }
 
+  final queryIndex = target.indexOf('?');
   final parts = (
     method: method,
     target: target,
+    path: queryIndex < 0 ? target : target.substring(0, queryIndex),
+    query: queryIndex < 0 ? '' : target.substring(queryIndex + 1),
     headers: headers,
     authority: authority,
     version: (view.bits >> TickBits.version) & 0xff,
@@ -761,13 +765,12 @@ Future<void> _handleTickHttpExchange(
   final keepAlive = ((view.bits >> TickBits.keepAlive) & 1) != 0;
   final http10 = ((view.bits >> TickBits.version) & 0xff) == 0;
   final parts = _tickViewParts(viewPtr);
-  final queryIndex = parts.target.indexOf('?');
   final frame = BridgeRequestFrame(
     method: parts.method,
     scheme: 'http',
     authority: parts.authority,
-    path: queryIndex < 0 ? parts.target : parts.target.substring(0, queryIndex),
-    query: queryIndex < 0 ? '' : parts.target.substring(queryIndex + 1),
+    path: parts.path,
+    query: parts.query,
     protocol: parts.version == 0 ? '1.0' : '1.1',
     headers: parts.headers,
     bodyBytes: Uint8List(0),
