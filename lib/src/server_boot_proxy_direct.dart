@@ -12,9 +12,9 @@ final class _NativeDirectRequestStreamState {
   BridgeDetachedSocket? detachedSocket;
   int responseStatusCode = HttpStatus.ok;
   bool detachedSocketUsesTunnel = false;
-  final tunnelInputClosed = Completer<void>();
-  final detachedReady = Completer<void>();
-  final List<Uint8List> _pendingUnconsumedBodyChunks = <Uint8List>[];
+  late final tunnelInputClosed = Completer<void>();
+  late final detachedReady = Completer<void>();
+  late final List<Uint8List> _pendingUnconsumedBodyChunks = <Uint8List>[];
   bool requestEnded = false;
   bool responseCompleted = false;
   bool _trackedClosed = false;

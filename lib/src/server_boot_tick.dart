@@ -39,10 +39,12 @@ void _startTickDrain(
 }) {
   final reactor = proxy.createTickReactor();
   var draining = false;
-  // Streamed exchanges awaiting more body bytes, by request id. A
-  // re-ready view whose id is present here is a body-progress wakeup,
+  // Streamed exchanges awaiting more body bytes, by connection slot
+  // (the request id guards slot reuse). A re-ready view whose slot
+  // holds a feed for the same request id is a body-progress wakeup,
   // not a new dispatch.
-  final feeds = <int, _TickBodyFeed>{};
+  final feeds = List<_TickBodyFeed?>.filled(2048, null);
+  final feedIds = List<int>.filled(2048, -1);
 
   Future<void> drain() async {
     if (draining || proxy.isClosed) return;
@@ -59,10 +61,11 @@ void _startTickDrain(
           final viewPtr = proxy.tickViewAt(viewIndex);
           final viewRef = viewPtr.ref;
           final requestId = viewRef.requestId;
-          final existingFeed = feeds[requestId];
-          if (existingFeed != null) {
+          final slot = (viewRef.bits >> TickBits.slot) & 0x7ff;
+          final existingFeed = feeds[slot];
+          if (existingFeed != null && feedIds[slot] == requestId) {
             _pullTickBody(proxy, viewPtr, existingFeed);
-            if (existingFeed.isDone) feeds.remove(requestId);
+            if (existingFeed.isDone) feeds[slot] = null;
             continue;
           }
           final streamed = ((viewRef.bits >> TickBits.bodyStreamed) & 1) != 0;
@@ -70,7 +73,8 @@ void _startTickDrain(
           Stream<Uint8List>? streamedBody;
           if (streamed || feedAlways) {
             feed = _TickBodyFeed(detachCapable: feedAlways);
-            feeds[requestId] = feed;
+            feeds[slot] = feed;
+            feedIds[slot] = requestId;
             streamedBody = feed.controller.stream;
           }
           onSocketOpened?.call();
@@ -82,6 +86,8 @@ void _startTickDrain(
               streamedBody,
               feed,
               feeds,
+              feedIds,
+              slot,
               requestId,
               onRequestCompleted,
               onSocketClosed,
@@ -117,7 +123,9 @@ Future<void> _runTickExchange(
   ffi.Pointer<TickExchangeView> viewPtr,
   Stream<Uint8List>? streamedBody,
   _TickBodyFeed? feed,
-  Map<int, _TickBodyFeed> feeds,
+  List<_TickBodyFeed?> feeds,
+  List<int> feedIds,
+  int slot,
   int requestId,
   void Function()? onRequestCompleted,
   void Function()? onSocketClosed,
@@ -130,7 +138,7 @@ Future<void> _runTickExchange(
     onRequestCompleted?.call();
     onSocketClosed?.call();
     if (feed != null) {
-      feeds.remove(requestId);
+      if (feedIds[slot] == requestId) feeds[slot] = null;
       feed.finish();
     }
   }
@@ -781,7 +789,7 @@ Future<void> _handleTickHttpExchange(
     requestBody,
     onTrackedClose: () {},
   );
-  final forwardingDone = Completer<void>();
+  late final forwardingDone = Completer<void>();
   // Completes when the client→application direction ends (the pull
   // feed finishes on tunnel EOF or error). Detached exchanges end
   // here, not when the application→client pump ends: the peer may
