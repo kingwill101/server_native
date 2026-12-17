@@ -355,19 +355,23 @@ Future<BridgeResponseFrame> _tickFrameFromResponse(
   var hasAltSvc = false;
   var handlerClose = false;
   for (final header in frame.headers) {
-    if (_equalsAsciiIgnoreCase(header.key, 'content-length')) {
+    final key = header.key;
+    if (key == 'content-length' ||
+        _equalsAsciiIgnoreCase(key, 'content-length')) {
       hasLength = true;
     }
-    if (_equalsAsciiIgnoreCase(header.key, 'alt-svc')) {
+    if (key == 'alt-svc' || _equalsAsciiIgnoreCase(key, 'alt-svc')) {
       hasAltSvc = true;
     }
-    if (_equalsAsciiIgnoreCase(header.key, 'connection')) {
+    if (key == 'connection' || _equalsAsciiIgnoreCase(key, 'connection')) {
       hasConnection = true;
-      handlerClose = header.value
-          .split(',')
-          .any((token) => _equalsAsciiIgnoreCase(token.trim(), 'close'));
+      handlerClose = _tickHasCloseToken(header.value);
     }
-    buf.write('${header.key}: ${header.value}\r\n');
+    buf
+      ..write(header.key)
+      ..write(': ')
+      ..write(header.value)
+      ..write('\r\n');
   }
   if (!hasLength) {
     buf.write('content-length: ${frame.bodyBytes.length}\r\n');
@@ -387,6 +391,38 @@ Future<BridgeResponseFrame> _tickFrameFromResponse(
   return (wire: out.takeBytes(), handlerClose: handlerClose);
 }
 
+/// Allocation-free scan for a `close` token in a Connection value.
+bool _tickHasCloseToken(String value) {
+  const target = 'close';
+  var start = 0;
+  while (start < value.length) {
+    var end = value.indexOf(',', start);
+    if (end < 0) end = value.length;
+    var a = start;
+    var b = end;
+    while (a < b && (value[a] == ' ' || value[a] == '\t')) {
+      a++;
+    }
+    while (b > a && (value[b - 1] == ' ' || value[b - 1] == '\t')) {
+      b--;
+    }
+    if (b - a == target.length) {
+      var matches = true;
+      for (var i = 0; i < target.length; i++) {
+        var code = value.codeUnitAt(a + i);
+        if (code >= 0x41 && code <= 0x5a) code += 32;
+        if (code != target.codeUnitAt(i)) {
+          matches = false;
+          break;
+        }
+      }
+      if (matches) return true;
+    }
+    start = end + 1;
+  }
+  return false;
+}
+
 /// Builds a streaming response head, mirroring the queued path's
 /// ResponseWriter rules (proxy_http1.zig): handler transfer-encoding
 /// is dropped; chunked framing is selected unless a content-length
@@ -401,30 +437,42 @@ Future<BridgeResponseFrame> _tickFrameFromResponse(
   required bool suppressBody,
   int http3Port = 0,
 }) {
-  final buf = StringBuffer('HTTP/1.1 $status ${_tickReasonPhrase(status)}\r\n');
+  final buf = StringBuffer()
+    ..write('HTTP/1.1 ')
+    ..write(status)
+    ..write(' ')
+    ..write(_tickReasonPhrase(status))
+    ..write('\r\n');
   var hasLength = false;
   var hasConnection = false;
   var hasAltSvc = false;
   var effectiveKeepAlive = keepAlive;
   for (final header in headers) {
-    if (_equalsAsciiIgnoreCase(header.key, 'alt-svc')) {
+    final key = header.key;
+    // Exact match first: bridge header names are usually already
+    // normalized lowercase, so the ignore-case scan rarely runs.
+    if (key == 'alt-svc' || _equalsAsciiIgnoreCase(key, 'alt-svc')) {
       hasAltSvc = true;
     }
-    if (_equalsAsciiIgnoreCase(header.key, 'transfer-encoding')) {
+    if (key == 'transfer-encoding' ||
+        _equalsAsciiIgnoreCase(key, 'transfer-encoding')) {
       continue;
     }
-    if (_equalsAsciiIgnoreCase(header.key, 'connection')) {
+    if (key == 'connection' || _equalsAsciiIgnoreCase(key, 'connection')) {
       hasConnection = true;
-      if (header.value
-          .split(',')
-          .any((token) => _equalsAsciiIgnoreCase(token.trim(), 'close'))) {
+      if (_tickHasCloseToken(header.value)) {
         effectiveKeepAlive = false;
       }
     }
-    if (_equalsAsciiIgnoreCase(header.key, 'content-length')) {
+    if (key == 'content-length' ||
+        _equalsAsciiIgnoreCase(key, 'content-length')) {
       hasLength = true;
     }
-    buf.write('${header.key}: ${header.value}\r\n');
+    buf
+      ..write(header.key)
+      ..write(': ')
+      ..write(header.value)
+      ..write('\r\n');
   }
   final chunked = !hasLength && !suppressBody && !http10;
   if (!hasLength && !suppressBody && http10) {
