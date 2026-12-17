@@ -118,8 +118,8 @@ Future<_RunningProxy> _startNativeProxy({
   Future<void> trackedStream({
     required BridgeRequestFrame frame,
     required Stream<Uint8List> bodyStream,
-    required Future<void> Function(BridgeResponseFrame) onResponseStart,
-    required Future<void> Function(Uint8List) onResponseChunk,
+    required FutureOr<void> Function(BridgeResponseFrame) onResponseStart,
+    required FutureOr<void> Function(Uint8List) onResponseChunk,
     void Function(BridgeDetachedSocket)? onDetachedSocket,
     bool bufferUntilClose = false,
   }) => handleStream(

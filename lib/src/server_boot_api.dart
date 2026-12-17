@@ -12,8 +12,8 @@ typedef _BridgeHandlePayload = Future<_BridgeHandleFrameResult> Function(
 typedef _BridgeHandleStream = Future<void> Function({
   required BridgeRequestFrame frame,
   required Stream<Uint8List> bodyStream,
-  required Future<void> Function(BridgeResponseFrame frame) onResponseStart,
-  required Future<void> Function(Uint8List chunkBytes) onResponseChunk,
+  required FutureOr<void> Function(BridgeResponseFrame frame) onResponseStart,
+  required FutureOr<void> Function(Uint8List chunkBytes) onResponseChunk,
   void Function(BridgeDetachedSocket detachedSocket)? onDetachedSocket,
   bool bufferUntilClose,
 });

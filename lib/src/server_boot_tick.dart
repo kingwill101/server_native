@@ -872,7 +872,7 @@ Future<void> _handleTickHttpExchange(
         state.flushBufferedChunksToDetachedSocket();
         startDetachedForwardingIfNeeded();
       },
-      onResponseStart: (responseFrame) async {
+      onResponseStart: (responseFrame) {
         responseStartSent = true;
         state.responseStatusCode = responseFrame.status;
         state.detachedSocketUsesTunnel =
@@ -927,7 +927,7 @@ Future<void> _handleTickHttpExchange(
         }
         startDetachedForwardingIfNeeded();
       },
-      onResponseChunk: (chunkBytes) async {
+      onResponseChunk: (chunkBytes) {
         if (chunkBytes.isEmpty || proxy.isClosed) return;
         for (var offset = 0; offset < chunkBytes.length; offset += 16384) {
           final end = offset + 16384 < chunkBytes.length

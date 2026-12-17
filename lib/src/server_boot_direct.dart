@@ -50,8 +50,8 @@ Future<void> _handleDirectStream(
   NativeDirectHandler handler, {
   required BridgeRequestFrame frame,
   required Stream<Uint8List> bodyStream,
-  required Future<void> Function(BridgeResponseFrame frame) onResponseStart,
-  required Future<void> Function(Uint8List chunkBytes) onResponseChunk,
+  required FutureOr<void> Function(BridgeResponseFrame frame) onResponseStart,
+  required FutureOr<void> Function(Uint8List chunkBytes) onResponseChunk,
   void Function(BridgeDetachedSocket detachedSocket)? onDetachedSocket,
   bool bufferUntilClose = false,
 }) async {

@@ -14,8 +14,8 @@ final class BridgeStreamingHttpResponse implements HttpResponse {
        _bufferUntilClose = bufferUntilClose,
        _isHeadRequest = _equalsAsciiIgnoreCase(requestMethod, 'HEAD');
 
-  final Future<void> Function(BridgeResponseFrame frame) onStart;
-  final Future<void> Function(Uint8List chunkBytes) onChunk;
+  final FutureOr<void> Function(BridgeResponseFrame frame) onStart;
+  final FutureOr<void> Function(Uint8List chunkBytes) onChunk;
 
   _BridgeHttpHeaders? _headers;
   List<Cookie>? _cookies;
@@ -238,21 +238,27 @@ final class BridgeStreamingHttpResponse implements HttpResponse {
   /// Starts the response if needed and sends any lazily buffered body
   /// as one chunk (gzipped whole when compression applies and the
   /// response had not started yet, matching close-time compression).
-  Future<void> _flushBufferedLocked() async {
+  FutureOr<void> _flushBufferedLocked() {
     final buffered = _bodyBuffer?.takeBytes();
     _bodyBuffer = null;
     final wasStarted = _started;
-    await _ensureStarted();
-    if (buffered == null || buffered.isEmpty) return;
+    final started = _ensureStarted();
+    if (started is Future<void>) {
+      return started.then((_) => _sendBufferedLocked(buffered, wasStarted));
+    }
+    return _sendBufferedLocked(buffered, wasStarted);
+  }
+
+  FutureOr<void> _sendBufferedLocked(Uint8List? buffered, bool wasStarted) {
+    if (buffered == null || buffered.isEmpty) return null;
     if (_compressBody) {
       if (wasStarted) {
         (_compressionBuffer ??= BytesBuilder(copy: false)).add(buffered);
-      } else {
-        await onChunk(Uint8List.fromList(gzip.encode(buffered)));
+        return null;
       }
-      return;
+      return onChunk(Uint8List.fromList(gzip.encode(buffered)));
     }
-    await onChunk(buffered);
+    return onChunk(buffered);
   }
 
   @override
@@ -302,9 +308,9 @@ final class BridgeStreamingHttpResponse implements HttpResponse {
     return detached.applicationSocket;
   }
 
-  Future<void> _ensureStarted() async {
+  FutureOr<void> _ensureStarted() {
     if (_started) {
-      return;
+      return null;
     }
     _started = true;
     // Clearing response headers cannot reopen a nonpersistent request.
@@ -333,7 +339,7 @@ final class BridgeStreamingHttpResponse implements HttpResponse {
       }
     }
 
-    await onStart(
+    return onStart(
       BridgeResponseFrame.fromHeaderPairs(
         status: statusCode,
         headerNames: headerNames,
