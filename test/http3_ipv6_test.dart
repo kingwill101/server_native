@@ -20,7 +20,6 @@ void main() {
               certificatePath: 'zig/src/testdata/tls-cert.pem',
               keyPath: 'zig/src/testdata/tls-key.pem',
               http3: true,
-              nativeCallback: direct,
             );
             final binding = UdpBindingProbe.capture(server.port);
             server.listen((request) async {

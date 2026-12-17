@@ -36,8 +36,8 @@ BridgeRequestFrame _requestFrame({
   );
 }
 
-final class _LegacyFrameWriter {
-  _LegacyFrameWriter() : _builder = BytesBuilder(copy: false);
+final class _RawFrameWriter {
+  _RawFrameWriter() : _builder = BytesBuilder(copy: false);
 
   final BytesBuilder _builder;
 
@@ -72,7 +72,7 @@ final class _LegacyFrameWriter {
   Uint8List takeBytes() => _builder.takeBytes();
 }
 
-Uint8List _legacyRequestPayload({
+Uint8List _rawRequestPayload({
   required String method,
   required String scheme,
   required String authority,
@@ -82,7 +82,7 @@ Uint8List _legacyRequestPayload({
   required List<MapEntry<String, String>> headers,
   required List<int> bodyBytes,
 }) {
-  final writer = _LegacyFrameWriter();
+  final writer = _RawFrameWriter();
   writer.writeUint8(1);
   writer.writeUint8(1);
   writer.writeString(method);
@@ -100,12 +100,12 @@ Uint8List _legacyRequestPayload({
   return writer.takeBytes();
 }
 
-Uint8List _legacyResponsePayload({
+Uint8List _rawResponsePayload({
   required int status,
   required List<MapEntry<String, String>> headers,
   required List<int> bodyBytes,
 }) {
-  final writer = _LegacyFrameWriter();
+  final writer = _RawFrameWriter();
   writer.writeUint8(1);
   writer.writeUint8(2);
   writer.writeUint16(status);
@@ -168,29 +168,24 @@ void main() {
       expect(decoded.bodyBytes, Uint8List.fromList(const <int>[1, 2, 3]));
     });
 
-    test('decodes legacy v1 request payloads', () {
-      final payload = _legacyRequestPayload(
+    test('rejects non-tokenized v1 request payloads', () {
+      final payload = _rawRequestPayload(
         method: 'post',
         scheme: 'https',
-        authority: 'legacy.example',
-        path: '/legacy',
+        authority: 'raw.example',
+        path: '/raw',
         query: 'q=1',
         protocol: '1.1',
         headers: const <MapEntry<String, String>>[
           MapEntry('content-type', 'text/plain'),
         ],
-        bodyBytes: utf8.encode('legacy body'),
+        bodyBytes: utf8.encode('raw body'),
       );
 
-      final decoded = BridgeRequestFrame.decodePayload(payload);
-      expect(decoded.method, 'POST');
-      expect(decoded.scheme, 'https');
-      expect(decoded.authority, 'legacy.example');
-      expect(decoded.path, '/legacy');
-      expect(decoded.query, 'q=1');
-      expect(decoded.headers, hasLength(1));
-      expect(decoded.headers.first.key, 'content-type');
-      expect(utf8.decode(decoded.bodyBytes), 'legacy body');
+      expect(
+        () => BridgeRequestFrame.decodePayload(payload),
+        throwsFormatException,
+      );
     });
 
     test('throws FormatException for invalid request frame type', () {
@@ -220,20 +215,19 @@ void main() {
       expect(utf8.decode(decoded.bodyBytes), '{"ok":true}');
     });
 
-    test('decodes legacy v1 response payloads', () {
-      final payload = _legacyResponsePayload(
+    test('rejects non-tokenized v1 response payloads', () {
+      final payload = _rawResponsePayload(
         status: HttpStatus.accepted,
         headers: const <MapEntry<String, String>>[
           MapEntry('content-type', 'application/json'),
         ],
-        bodyBytes: utf8.encode('{"legacy":true}'),
+        bodyBytes: utf8.encode('{"raw":true}'),
       );
 
-      final decoded = BridgeResponseFrame.decodePayload(payload);
-      expect(decoded.status, HttpStatus.accepted);
-      expect(decoded.headers, hasLength(1));
-      expect(decoded.headers.first.key, 'content-type');
-      expect(utf8.decode(decoded.bodyBytes), '{"legacy":true}');
+      expect(
+        () => BridgeResponseFrame.decodePayload(payload),
+        throwsFormatException,
+      );
     });
 
     test('uses tokenized request frame type under protocol v1', () {

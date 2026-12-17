@@ -42,6 +42,25 @@ pub fn build(b: *std.Build) void {
     for (protocol_libraries) |library| bundle.addFileArg(library.getEmittedBin());
     b.getInstallStep().dependOn(&b.addInstallFileWithDir(bundled_archive, .lib, static_lib.out_filename).step);
 
+    // Zig-only bench CLI (src/bench_main.zig): canned responses, no Dart.
+    const bench_module = b.createModule(.{
+        .root_source_file = b.path("src/bench_main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    _ = @import("protocol_dependencies.zig").attach(b, bench_module, target, optimize);
+    bench_module.addIncludePath(b.path("include"));
+    bench_module.addCSourceFile(.{
+        .file = b.path("include/dart_api_dl.c"),
+        .flags = &.{"-fPIC"},
+    });
+    const bench_exe = b.addExecutable(.{
+        .name = "server_native_bench",
+        .root_module = bench_module,
+    });
+    b.installArtifact(bench_exe);
+
     const tests = b.addTest(.{ .root_module = root_module });
     const run_tests = b.addRunArtifact(tests);
     const test_step = b.step("test", "Run Zig unit tests");

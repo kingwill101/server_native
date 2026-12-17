@@ -1,0 +1,21 @@
+{
+  "framework": "dart-io",
+  "language": "Dart",
+  "rps": 24865,
+  "avg_latency": "20.64ms",
+  "p99_latency": "52.50ms",
+  "max_latency": "",
+  "cpu": "328.8%",
+  "memory": "97MiB",
+  "connections": 512,
+  "threads": 4,
+  "duration": "5s",
+  "pipeline": 1,
+  "bandwidth": "4.62MB/s",
+  "input_bw": "1.92MB/s",
+  "reconnects": 0,
+  "status_2xx": 124325,
+  "status_3xx": 0,
+  "status_4xx": 0,
+  "status_5xx": 0
+}

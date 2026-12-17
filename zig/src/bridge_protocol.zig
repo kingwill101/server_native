@@ -4,12 +4,8 @@ pub const protocol_version: u8 = 1;
 pub const max_frame_bytes: usize = 64 * 1024 * 1024;
 
 pub const FrameType = enum(u8) {
-    request = 1,
-    response = 2,
-    request_start = 3,
     request_chunk = 4,
     request_end = 5,
-    response_start = 6,
     response_chunk = 7,
     response_end = 8,
     tunnel_chunk = 9,
@@ -97,12 +93,8 @@ pub fn frameType(payload: []const u8) Error!FrameType {
     if (payload.len < 2) return error.TruncatedPayload;
     if (payload[0] != protocol_version) return error.UnsupportedVersion;
     return switch (payload[1]) {
-        1 => .request,
-        2 => .response,
-        3 => .request_start,
         4 => .request_chunk,
         5 => .request_end,
-        6 => .response_start,
         7 => .response_chunk,
         8 => .response_end,
         9 => .tunnel_chunk,

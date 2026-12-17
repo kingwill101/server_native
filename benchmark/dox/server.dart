@@ -21,12 +21,11 @@
 /// /data/dataset.json; response shape matches dox's ItemList.
 ///
 /// Usage:
-///   dart run benchmark/dox/server.dart [--mode=direct|bridge|io]
+///   dart run benchmark/dox/server.dart [--mode=direct|io]
 ///       [--host=127.0.0.1] [--port=8080] [--http2]
 ///       [--static-dir=benchmark/dox/static]
 ///
-/// --mode=direct  NativeHttpServer.bind(nativeCallback: true)  (FFI callback)
-/// --mode=bridge  NativeHttpServer.bind(nativeCallback: false) (bridge socket)
+/// --mode=direct  NativeHttpServer.bind (FFI callback)
 /// --mode=io      dart:io HttpServer.bind (baseline; --http2 unsupported)
 library;
 
@@ -72,8 +71,8 @@ Future<void> main(List<String> args) async {
     }
   }
 
-  if (!const <String>{'direct', 'bridge', 'io'}.contains(mode)) {
-    stderr.writeln('Invalid --mode=$mode (expected direct|bridge|io)');
+  if (!const <String>{'direct', 'io'}.contains(mode)) {
+    stderr.writeln('Invalid --mode=$mode (expected direct|io)');
     exit(64);
   }
   if (http2 && mode == 'io') {
@@ -108,7 +107,6 @@ Future<void> main(List<String> args) async {
       keyPath: tlsKey!,
       http2: http2,
       http3: false,
-      nativeCallback: mode == 'direct',
       shared: false,
     );
   } else {
@@ -117,7 +115,6 @@ Future<void> main(List<String> args) async {
       port,
       http2: http2,
       http3: false,
-      nativeCallback: mode == 'direct',
       shared: false,
     );
   }

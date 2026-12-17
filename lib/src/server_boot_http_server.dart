@@ -32,9 +32,6 @@ final class NativeHttpServer extends StreamView<HttpRequest>
   /// Binds a server similarly to [HttpServer.bind], including support for
   /// `"localhost"` and `"any"` convenience addresses.
   ///
-  /// [nativeCallback] defaults to `true` and routes `HttpRequest` handling
-  /// through the native callback transport (bridge socket bypassed).
-  /// Set [nativeCallback] to `false` to use bridge socket transport.
   static Future<NativeHttpServer> bind(
     Object address,
     int port, {
@@ -43,7 +40,6 @@ final class NativeHttpServer extends StreamView<HttpRequest>
     bool shared = false,
     bool http2 = false,
     bool http3 = true,
-    bool nativeCallback = true,
     Future<void>? shutdownSignal,
   }) => _nativeHttpServerBind(
     address,
@@ -53,15 +49,11 @@ final class NativeHttpServer extends StreamView<HttpRequest>
     shared: shared,
     http2: http2,
     http3: http3,
-    nativeCallback: nativeCallback,
     shutdownSignal: shutdownSignal,
   );
 
   /// Binds on all loopback interfaces available on the host.
   ///
-  /// [nativeCallback] defaults to `true` and routes `HttpRequest` handling
-  /// through the native callback transport (bridge socket bypassed).
-  /// Set [nativeCallback] to `false` to use bridge socket transport.
   static Future<NativeHttpServer> loopback(
     int port, {
     int backlog = 0,
@@ -69,7 +61,6 @@ final class NativeHttpServer extends StreamView<HttpRequest>
     bool shared = false,
     bool http2 = false,
     bool http3 = true,
-    bool nativeCallback = true,
     Future<void>? shutdownSignal,
   }) => _nativeHttpServerLoopback(
     port,
@@ -78,15 +69,11 @@ final class NativeHttpServer extends StreamView<HttpRequest>
     shared: shared,
     http2: http2,
     http3: http3,
-    nativeCallback: nativeCallback,
     shutdownSignal: shutdownSignal,
   );
 
   /// Binds a TLS server similarly to [HttpServer.bindSecure].
   ///
-  /// [nativeCallback] defaults to `true` and routes `HttpRequest` handling
-  /// through the native callback transport (bridge socket bypassed).
-  /// Set [nativeCallback] to `false` to use bridge socket transport.
   static Future<NativeHttpServer> bindSecure(
     Object address,
     int port, {
@@ -99,7 +86,6 @@ final class NativeHttpServer extends StreamView<HttpRequest>
     bool shared = false,
     bool http2 = false,
     bool http3 = true,
-    bool nativeCallback = true,
     Future<void>? shutdownSignal,
   }) => _nativeHttpServerBindSecure(
     address,
@@ -113,15 +99,11 @@ final class NativeHttpServer extends StreamView<HttpRequest>
     shared: shared,
     http2: http2,
     http3: http3,
-    nativeCallback: nativeCallback,
     shutdownSignal: shutdownSignal,
   );
 
   /// Binds a TLS server on all loopback interfaces available on the host.
   ///
-  /// [nativeCallback] defaults to `true` and routes `HttpRequest` handling
-  /// through the native callback transport (bridge socket bypassed).
-  /// Set [nativeCallback] to `false` to use bridge socket transport.
   static Future<NativeHttpServer> loopbackSecure(
     int port, {
     required String certificatePath,
@@ -133,7 +115,6 @@ final class NativeHttpServer extends StreamView<HttpRequest>
     bool shared = false,
     bool http2 = false,
     bool http3 = true,
-    bool nativeCallback = true,
     Future<void>? shutdownSignal,
   }) => _nativeHttpServerLoopbackSecure(
     port,
@@ -146,7 +127,6 @@ final class NativeHttpServer extends StreamView<HttpRequest>
     shared: shared,
     http2: http2,
     http3: http3,
-    nativeCallback: nativeCallback,
     shutdownSignal: shutdownSignal,
   );
 

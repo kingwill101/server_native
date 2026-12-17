@@ -111,50 +111,45 @@ void main() {
     },
   );
 
+  test('NativeHttpServer.bind supports direct HttpRequest mode', () async {
+    final server = await NativeHttpServer.bind(
+      InternetAddress.loopbackIPv4,
+      0,
+      http3: false,
+    );
+    addTearDown(() => server.close(force: true));
+
+    // ignore: discarded_futures
+    server.listen((request) async {
+      final body = await utf8.decoder.bind(request).join();
+      request.response
+        ..statusCode = HttpStatus.ok
+        ..headers.set('x-mode', 'native-callback')
+        ..write('echo:$body');
+      await request.response.close();
+    });
+
+    final client = HttpClient();
+    addTearDown(() => client.close(force: true));
+    final req = await client.postUrl(
+      Uri.parse('http://127.0.0.1:${server.port}/echo'),
+    );
+    req.add(utf8.encode('hello'));
+    final res = await req.close();
+    final body = await utf8.decodeStream(res);
+
+    expect(res.statusCode, HttpStatus.ok);
+    expect(res.headers.value('x-mode'), 'native-callback');
+    expect(body, 'echo:hello');
+  });
+
   test(
-    'NativeHttpServer.bind supports nativeCallback HttpRequest mode',
+    'NativeHttpServer.bind supports WebSocket upgrade with direct callback',
     () async {
       final server = await NativeHttpServer.bind(
         InternetAddress.loopbackIPv4,
         0,
         http3: false,
-        nativeCallback: true,
-      );
-      addTearDown(() => server.close(force: true));
-
-      // ignore: discarded_futures
-      server.listen((request) async {
-        final body = await utf8.decoder.bind(request).join();
-        request.response
-          ..statusCode = HttpStatus.ok
-          ..headers.set('x-mode', 'native-callback')
-          ..write('echo:$body');
-        await request.response.close();
-      });
-
-      final client = HttpClient();
-      addTearDown(() => client.close(force: true));
-      final req = await client.postUrl(
-        Uri.parse('http://127.0.0.1:${server.port}/echo'),
-      );
-      req.add(utf8.encode('hello'));
-      final res = await req.close();
-      final body = await utf8.decodeStream(res);
-
-      expect(res.statusCode, HttpStatus.ok);
-      expect(res.headers.value('x-mode'), 'native-callback');
-      expect(body, 'echo:hello');
-    },
-  );
-
-  test(
-    'NativeHttpServer.bind supports WebSocket upgrade with nativeCallback',
-    () async {
-      final server = await NativeHttpServer.bind(
-        InternetAddress.loopbackIPv4,
-        0,
-        http3: false,
-        nativeCallback: true,
       );
       addTearDown(() => server.close(force: true));
 
@@ -188,102 +183,94 @@ void main() {
     },
   );
 
-  test(
-    'NativeHttpServer nativeCallback replays unread request body for detachSocket(writeHeaders: false)',
-    () async {
-      final server = await NativeHttpServer.bind(
-        InternetAddress.loopbackIPv4,
-        0,
-        http3: false,
-        nativeCallback: true,
+  test('NativeHttpServer direct callback replays unread request body for detachSocket(writeHeaders: false)', () async {
+    final server = await NativeHttpServer.bind(
+      InternetAddress.loopbackIPv4,
+      0,
+      http3: false,
+    );
+    addTearDown(() => server.close(force: true));
+
+    // ignore: discarded_futures
+    server.listen((request) async {
+      if (request.uri.path != '/hijack') {
+        request.response.statusCode = HttpStatus.notFound;
+        await request.response.close();
+        return;
+      }
+      final socket = await request.response.detachSocket(writeHeaders: false);
+      final bodyBytes = await _readExactFromSocket(socket, 5);
+      expect(utf8.decode(bodyBytes), 'Hello');
+      socket.add(
+        ascii.encode(
+          'HTTP/1.1 404 Not Found\r\n'
+          'Content-Type: text/plain\r\n'
+          'Content-Length: 13\r\n'
+          '\r\n'
+          'Hello, world!',
+        ),
       );
-      addTearDown(() => server.close(force: true));
+      await socket.flush();
+      await socket.close();
+    });
 
-      // ignore: discarded_futures
-      server.listen((request) async {
-        if (request.uri.path != '/hijack') {
-          request.response.statusCode = HttpStatus.notFound;
-          await request.response.close();
-          return;
-        }
-        final socket = await request.response.detachSocket(writeHeaders: false);
-        final bodyBytes = await _readExactFromSocket(socket, 5);
-        expect(utf8.decode(bodyBytes), 'Hello');
-        socket.add(
-          ascii.encode(
-            'HTTP/1.1 404 Not Found\r\n'
-            'Content-Type: text/plain\r\n'
-            'Content-Length: 13\r\n'
-            '\r\n'
-            'Hello, world!',
-          ),
-        );
-        await socket.flush();
-        await socket.close();
-      });
+    final client = HttpClient();
+    addTearDown(() => client.close(force: true));
+    final req = await client.postUrl(
+      Uri.parse('http://127.0.0.1:${server.port}/hijack'),
+    );
+    req.add(utf8.encode('Hello'));
+    final res = await req.close();
+    final body = await utf8.decodeStream(res);
 
-      final client = HttpClient();
-      addTearDown(() => client.close(force: true));
-      final req = await client.postUrl(
-        Uri.parse('http://127.0.0.1:${server.port}/hijack'),
+    expect(res.statusCode, HttpStatus.notFound);
+    expect(body, 'Hello, world!');
+  });
+
+  test('NativeHttpServer direct supports non-101 detachSocket(writeHeaders: false) streaming', () async {
+    final server = await NativeHttpServer.bind(
+      InternetAddress.loopbackIPv4,
+      0,
+      http3: false,
+    );
+    addTearDown(() => server.close(force: true));
+
+    // ignore: discarded_futures
+    server.listen((request) async {
+      if (request.uri.path != '/detached-stream') {
+        request.response.statusCode = HttpStatus.notFound;
+        await request.response.close();
+        return;
+      }
+      final socket = await request.response.detachSocket(writeHeaders: false);
+      socket.add(
+        ascii.encode(
+          'HTTP/1.1 201 Created\r\n'
+          'Content-Type: text/plain\r\n'
+          'X-Detached: yes\r\n'
+          '\r\n',
+        ),
       );
-      req.add(utf8.encode('Hello'));
-      final res = await req.close();
-      final body = await utf8.decodeStream(res);
+      await socket.flush();
+      socket.add(utf8.encode('alpha-'));
+      await socket.flush();
+      socket.add(utf8.encode('beta'));
+      await socket.flush();
+      await socket.close();
+    });
 
-      expect(res.statusCode, HttpStatus.notFound);
-      expect(body, 'Hello, world!');
-    },
-  );
+    final client = HttpClient();
+    addTearDown(() => client.close(force: true));
+    final req = await client.getUrl(
+      Uri.parse('http://127.0.0.1:${server.port}/detached-stream'),
+    );
+    final res = await req.close();
+    final body = await utf8.decodeStream(res);
 
-  test(
-    'NativeHttpServer nativeCallback supports non-101 detachSocket(writeHeaders: false) streaming',
-    () async {
-      final server = await NativeHttpServer.bind(
-        InternetAddress.loopbackIPv4,
-        0,
-        http3: false,
-        nativeCallback: true,
-      );
-      addTearDown(() => server.close(force: true));
-
-      // ignore: discarded_futures
-      server.listen((request) async {
-        if (request.uri.path != '/detached-stream') {
-          request.response.statusCode = HttpStatus.notFound;
-          await request.response.close();
-          return;
-        }
-        final socket = await request.response.detachSocket(writeHeaders: false);
-        socket.add(
-          ascii.encode(
-            'HTTP/1.1 201 Created\r\n'
-            'Content-Type: text/plain\r\n'
-            'X-Detached: yes\r\n'
-            '\r\n',
-          ),
-        );
-        await socket.flush();
-        socket.add(utf8.encode('alpha-'));
-        await socket.flush();
-        socket.add(utf8.encode('beta'));
-        await socket.flush();
-        await socket.close();
-      });
-
-      final client = HttpClient();
-      addTearDown(() => client.close(force: true));
-      final req = await client.getUrl(
-        Uri.parse('http://127.0.0.1:${server.port}/detached-stream'),
-      );
-      final res = await req.close();
-      final body = await utf8.decodeStream(res);
-
-      expect(res.statusCode, HttpStatus.created);
-      expect(res.headers.value('x-detached'), 'yes');
-      expect(body, 'alpha-beta');
-    },
-  );
+    expect(res.statusCode, HttpStatus.created);
+    expect(res.headers.value('x-detached'), 'yes');
+    expect(body, 'alpha-beta');
+  });
 
   test('NativeHttpServer.bind handles localhost loopback semantics', () async {
     final server = await NativeHttpServer.bind('localhost', 0, http3: false);
@@ -319,47 +306,43 @@ void main() {
     expect(v4Supported || v6Supported, isTrue);
   });
 
-  test(
-    'NativeHttpServer returns 400 for malformed request target /#/ and does not invoke handler',
-    () async {
-      final server = await NativeHttpServer.bind(
-        InternetAddress.loopbackIPv4,
-        0,
-        http3: false,
-        nativeCallback: true,
-      );
-      addTearDown(() => server.close(force: true));
+  test('NativeHttpServer returns 400 for malformed request target /#/ and does not invoke handler', () async {
+    final server = await NativeHttpServer.bind(
+      InternetAddress.loopbackIPv4,
+      0,
+      http3: false,
+    );
+    addTearDown(() => server.close(force: true));
 
-      var handlerInvoked = false;
-      // ignore: discarded_futures
-      server.listen((request) async {
-        handlerInvoked = true;
-        request.response.statusCode = HttpStatus.ok;
-        request.response.write('unexpected');
-        await request.response.close();
-      });
+    var handlerInvoked = false;
+    // ignore: discarded_futures
+    server.listen((request) async {
+      handlerInvoked = true;
+      request.response.statusCode = HttpStatus.ok;
+      request.response.write('unexpected');
+      await request.response.close();
+    });
 
-      final socket = await Socket.connect('127.0.0.1', server.port);
-      addTearDown(() async {
-        try {
-          await socket.close();
-        } catch (_) {}
-      });
-      socket.add(
-        ascii.encode(
-          'GET /#/ HTTP/1.1\r\n'
-          'Host: 127.0.0.1:${server.port}\r\n'
-          'Connection: close\r\n'
-          '\r\n',
-        ),
-      );
-      await socket.flush();
-      final responseText = await utf8.decoder.bind(socket).join();
+    final socket = await Socket.connect('127.0.0.1', server.port);
+    addTearDown(() async {
+      try {
+        await socket.close();
+      } catch (_) {}
+    });
+    socket.add(
+      ascii.encode(
+        'GET /#/ HTTP/1.1\r\n'
+        'Host: 127.0.0.1:${server.port}\r\n'
+        'Connection: close\r\n'
+        '\r\n',
+      ),
+    );
+    await socket.flush();
+    final responseText = await utf8.decoder.bind(socket).join();
 
-      expect(responseText, contains('HTTP/1.1 400'));
-      expect(handlerInvoked, isFalse);
-    },
-  );
+    expect(responseText, contains('HTTP/1.1 400'));
+    expect(handlerInvoked, isFalse);
+  });
 
   test('NativeHttpServer.connectionsInfo tracks active requests', () async {
     final server = await NativeHttpServer.bind(
@@ -618,87 +601,79 @@ void main() {
     expect(secondParts[1], 'true');
   });
 
-  test(
-    'NativeHttpServer.close(force: true) does not hang with idle keep-alive connections (bridge mode)',
-    () async {
-      final server = await NativeHttpServer.bind(
-        InternetAddress.loopbackIPv4,
-        0,
-        http3: false,
-        nativeCallback: false,
-      );
-      final clientA = HttpClient();
-      final clientB = HttpClient();
-      addTearDown(() async {
-        clientA.close(force: true);
-        clientB.close(force: true);
-        try {
-          await server.close(force: true).timeout(const Duration(seconds: 1));
-        } catch (_) {}
-      });
+  test('NativeHttpServer.close(force: true) does not hang with idle keep-alive connections (bridge mode)', () async {
+    final server = await NativeHttpServer.bind(
+      InternetAddress.loopbackIPv4,
+      0,
+      http3: false,
+    );
+    final clientA = HttpClient();
+    final clientB = HttpClient();
+    addTearDown(() async {
+      clientA.close(force: true);
+      clientB.close(force: true);
+      try {
+        await server.close(force: true).timeout(const Duration(seconds: 1));
+      } catch (_) {}
+    });
 
-      // ignore: discarded_futures
-      server.listen((request) async {
-        request.response.write('ok');
-        await request.response.close();
-      });
+    // ignore: discarded_futures
+    server.listen((request) async {
+      request.response.write('ok');
+      await request.response.close();
+    });
 
-      final firstReq = await clientA.getUrl(
-        Uri.parse('http://127.0.0.1:${server.port}/a'),
-      );
-      final firstRes = await firstReq.close();
-      await firstRes.drain<void>();
+    final firstReq = await clientA.getUrl(
+      Uri.parse('http://127.0.0.1:${server.port}/a'),
+    );
+    final firstRes = await firstReq.close();
+    await firstRes.drain<void>();
 
-      final secondReq = await clientB.getUrl(
-        Uri.parse('http://127.0.0.1:${server.port}/b'),
-      );
-      final secondRes = await secondReq.close();
-      await secondRes.drain<void>();
+    final secondReq = await clientB.getUrl(
+      Uri.parse('http://127.0.0.1:${server.port}/b'),
+    );
+    final secondRes = await secondReq.close();
+    await secondRes.drain<void>();
 
-      await server.close(force: true).timeout(const Duration(seconds: 3));
-    },
-  );
+    await server.close(force: true).timeout(const Duration(seconds: 3));
+  });
 
-  test(
-    'NativeHttpServer.close(force: true) does not hang with idle keep-alive connections (nativeCallback mode)',
-    () async {
-      final server = await NativeHttpServer.bind(
-        InternetAddress.loopbackIPv4,
-        0,
-        http3: false,
-        nativeCallback: true,
-      );
-      final clientA = HttpClient();
-      final clientB = HttpClient();
-      addTearDown(() async {
-        clientA.close(force: true);
-        clientB.close(force: true);
-        try {
-          await server.close(force: true).timeout(const Duration(seconds: 1));
-        } catch (_) {}
-      });
+  test('NativeHttpServer.close(force: true) does not hang with idle keep-alive connections (direct mode)', () async {
+    final server = await NativeHttpServer.bind(
+      InternetAddress.loopbackIPv4,
+      0,
+      http3: false,
+    );
+    final clientA = HttpClient();
+    final clientB = HttpClient();
+    addTearDown(() async {
+      clientA.close(force: true);
+      clientB.close(force: true);
+      try {
+        await server.close(force: true).timeout(const Duration(seconds: 1));
+      } catch (_) {}
+    });
 
-      // ignore: discarded_futures
-      server.listen((request) async {
-        request.response.write('ok');
-        await request.response.close();
-      });
+    // ignore: discarded_futures
+    server.listen((request) async {
+      request.response.write('ok');
+      await request.response.close();
+    });
 
-      final firstReq = await clientA.getUrl(
-        Uri.parse('http://127.0.0.1:${server.port}/a'),
-      );
-      final firstRes = await firstReq.close();
-      await firstRes.drain<void>();
+    final firstReq = await clientA.getUrl(
+      Uri.parse('http://127.0.0.1:${server.port}/a'),
+    );
+    final firstRes = await firstReq.close();
+    await firstRes.drain<void>();
 
-      final secondReq = await clientB.getUrl(
-        Uri.parse('http://127.0.0.1:${server.port}/b'),
-      );
-      final secondRes = await secondReq.close();
-      await secondRes.drain<void>();
+    final secondReq = await clientB.getUrl(
+      Uri.parse('http://127.0.0.1:${server.port}/b'),
+    );
+    final secondRes = await secondReq.close();
+    await secondRes.drain<void>();
 
-      await server.close(force: true).timeout(const Duration(seconds: 3));
-    },
-  );
+    await server.close(force: true).timeout(const Duration(seconds: 3));
+  });
 
   test('NativeHttpServer autoCompress sends gzip when accepted', () async {
     final server = await NativeHttpServer.bind(

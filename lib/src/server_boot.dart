@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:ffi' as ffi;
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:ffi/ffi.dart' show calloc;
 import 'package:server_native/src/bridge/bridge_runtime.dart';
 import 'package:server_native/src/native/server_native_transport.dart';
 
@@ -21,16 +23,11 @@ part 'server_boot_proxy_direct.dart';
 part 'server_boot_bind_utils.dart';
 part 'server_boot_direct.dart';
 part 'server_boot_direct_payload.dart';
-part 'server_boot_direct_io.dart';
-
-/// Maximum accepted bridge frame payload size.
-const int _maxBridgeFrameBytes = 64 * 1024 * 1024;
+part 'server_boot_tick.dart';
 
 /// Maximum accepted request/response body size bridged through Dart.
 const int _maxBridgeBodyBytes = 32 * 1024 * 1024;
 
-/// Payload size threshold where writes are coalesced into one socket add.
-const int _coalescePayloadThresholdBytes = 4 * 1024;
 const bool _nativeVerboseLogs = bool.fromEnvironment(
   'server_native.verbose_logs',
   defaultValue: false,
@@ -38,7 +35,6 @@ const bool _nativeVerboseLogs = bool.fromEnvironment(
 const String _http3RequiresTlsLogMessage =
     '[server_native] http3=true requested for insecure server; '
     'HTTP/3 requires TLS and will be disabled.';
-const int _bridgeRequestFrameTypeLegacy = 1;
 const int _bridgeRequestFrameTypeTokenized = 11;
 const int _bridgeHeaderNameLiteralToken = 0xffff;
 const Utf8Decoder _directStrictUtf8Decoder = Utf8Decoder(allowMalformed: false);
@@ -176,25 +172,6 @@ int? _directHeaderLookupToken(String name) {
       return 28;
   }
   return null;
-}
-
-/// Bridge backend binding details for the active runtime.
-final class _BridgeBinding {
-  _BridgeBinding({
-    required this.server,
-    required this.backendKind,
-    required this.backendHost,
-    required this.backendPort,
-    required this.backendPath,
-    required this.dispose,
-  });
-
-  final ServerSocket server;
-  final int backendKind;
-  final String backendHost;
-  final int backendPort;
-  final String? backendPath;
-  final Future<void> Function() dispose;
 }
 
 /// Resolves [host] into an [InternetAddress], preserving already-parsed IPs.

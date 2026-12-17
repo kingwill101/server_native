@@ -20,8 +20,6 @@ final class _BenchmarkOptions {
     required this.routedLogs,
     required this.prettyOutput,
     required this.includeNativeDirectShape,
-    required this.includeDirectNativeCallback,
-    required this.includeRoutedNativeCallback,
     required this.minReqPerSecRatio,
     required this.maxP95Ratio,
     required this.jsonOutput,
@@ -35,8 +33,6 @@ final class _BenchmarkOptions {
   final bool routedLogs;
   final bool prettyOutput;
   final bool includeNativeDirectShape;
-  final bool includeDirectNativeCallback;
-  final bool includeRoutedNativeCallback;
   final double? minReqPerSecRatio;
   final double? maxP95Ratio;
   final bool jsonOutput;
@@ -50,8 +46,6 @@ final class _BenchmarkOptions {
     var routedLogs = false;
     var prettyOutput = false;
     var includeNativeDirectShape = false;
-    var includeDirectNativeCallback = false;
-    var includeRoutedNativeCallback = false;
     double? minReqPerSecRatio;
     double? maxP95Ratio;
     var jsonOutput = false;
@@ -91,14 +85,6 @@ final class _BenchmarkOptions {
       }
       if (arg == '--include-native-direct-shape') {
         includeNativeDirectShape = true;
-        continue;
-      }
-      if (arg == '--include-direct-native-callback') {
-        includeDirectNativeCallback = true;
-        continue;
-      }
-      if (arg == '--include-routed-native-callback') {
-        includeRoutedNativeCallback = true;
         continue;
       }
       if (arg.startsWith('--min-req-per-sec-ratio=')) {
@@ -148,8 +134,6 @@ final class _BenchmarkOptions {
       routedLogs: routedLogs,
       prettyOutput: prettyOutput,
       includeNativeDirectShape: includeNativeDirectShape,
-      includeDirectNativeCallback: includeDirectNativeCallback,
-      includeRoutedNativeCallback: includeRoutedNativeCallback,
       minReqPerSecRatio: minReqPerSecRatio,
       maxP95Ratio: maxP95Ratio,
       jsonOutput: jsonOutput,
@@ -182,12 +166,6 @@ final class _BenchmarkOptions {
     );
     stdout.writeln(
       '  --include-native-direct-shape  Add native-only direct-shape benchmark mode',
-    );
-    stdout.writeln(
-      '  --include-direct-native-callback  Add serveNativeDirect(nativeDirect:true) mode',
-    );
-    stdout.writeln(
-      '  --include-routed-native-callback  Add serveNative(nativeCallback:true) mode',
     );
     stdout.writeln(
       '  --min-req-per-sec-ratio=R  Require ffi req/s >= io req/s * R',
@@ -246,9 +224,7 @@ Future<void> main(List<String> args) async {
   final dartIoDirectRuns = <_BenchmarkResult>[];
   final ioRuns = <_BenchmarkResult>[];
   final ffiDirectRuns = <_BenchmarkResult>[];
-  final ffiDirectNativeCallbackRuns = <_BenchmarkResult>[];
   final ffiRuns = <_BenchmarkResult>[];
-  final ffiNativeCallbackRuns = <_BenchmarkResult>[];
   final ffiNativeDirectRuns = <_BenchmarkResult>[];
   final ffiNativeDirectShapeRuns = <_BenchmarkResult>[];
 
@@ -285,15 +261,6 @@ Future<void> main(List<String> args) async {
         startServer: _startFfiDirectServer,
       ),
     );
-    if (options.includeDirectNativeCallback) {
-      ffiDirectNativeCallbackRuns.add(
-        await _runTransportBenchmark(
-          label: 'server_native_direct_native_callback',
-          options: options,
-          startServer: _startFfiDirectNativeCallbackServer,
-        ),
-      );
-    }
     ffiRuns.add(
       await _runTransportBenchmark(
         label: 'server_native',
@@ -301,15 +268,6 @@ Future<void> main(List<String> args) async {
         startServer: _startFfiServer,
       ),
     );
-    if (options.includeRoutedNativeCallback) {
-      ffiNativeCallbackRuns.add(
-        await _runTransportBenchmark(
-          label: 'server_native_callback',
-          options: options,
-          startServer: _startFfiNativeCallbackServer,
-        ),
-      );
-    }
     ffiNativeDirectRuns.add(
       await _runTransportBenchmark(
         label: 'server_native_proxy_static',
@@ -337,16 +295,7 @@ Future<void> main(List<String> args) async {
     'server_native_direct',
     ffiDirectRuns,
   );
-  final ffiDirectNativeCallbackResult = options.includeDirectNativeCallback
-      ? _aggregateResults(
-          'server_native_direct_native_callback',
-          ffiDirectNativeCallbackRuns,
-        )
-      : null;
   final ffiResult = _aggregateResults('server_native', ffiRuns);
-  final ffiNativeCallbackResult = options.includeRoutedNativeCallback
-      ? _aggregateResults('server_native_callback', ffiNativeCallbackRuns)
-      : null;
   final ffiNativeDirectResult = _aggregateResults(
     'server_native_proxy_static',
     ffiNativeDirectRuns,
@@ -355,9 +304,7 @@ Future<void> main(List<String> args) async {
     dartIoDirectResult,
     ioResult,
     ffiDirectResult,
-    ?ffiDirectNativeCallbackResult,
     ffiResult,
-    ?ffiNativeCallbackResult,
     ffiNativeDirectResult,
   ];
   if (options.includeNativeDirectShape) {
@@ -378,8 +325,6 @@ Future<void> main(List<String> args) async {
         'routedLogs': options.routedLogs,
         'prettyOutput': options.prettyOutput,
         'includeNativeDirectShape': options.includeNativeDirectShape,
-        'includeDirectNativeCallback': options.includeDirectNativeCallback,
-        'includeRoutedNativeCallback': options.includeRoutedNativeCallback,
         'minReqPerSecRatio': options.minReqPerSecRatio,
         'maxP95Ratio': options.maxP95Ratio,
       },
@@ -796,31 +741,6 @@ Future<_RunningServer> _startFfiServer(
   );
 }
 
-Future<_RunningServer> _startFfiNativeCallbackServer(
-  Engine engine,
-  String host,
-  int port,
-  Completer<void> shutdown,
-) async {
-  final done = serveNative(
-    engine.handleRequest,
-    host: host,
-    port: port,
-    echo: false,
-    http3: false,
-    nativeCallback: true,
-    shutdownSignal: shutdown.future,
-  );
-  final baseUri = Uri.parse('http://$host:$port');
-  await _waitUntilUp(baseUri.replace(path: '/bench'));
-  return _RunningServer(
-    engine: engine,
-    baseUri: baseUri,
-    shutdown: shutdown,
-    done: done,
-  );
-}
-
 Future<_RunningServer> _startFfiDirectServer(
   Engine engine,
   String host,
@@ -854,40 +774,6 @@ Future<_RunningServer> _startFfiDirectServer(
   );
 }
 
-Future<_RunningServer> _startFfiDirectNativeCallbackServer(
-  Engine engine,
-  String host,
-  int port,
-  Completer<void> shutdown,
-) async {
-  final bodyBytes = Uint8List.fromList(
-    utf8.encode('{"ok":true,"label":"server_native_direct"}'),
-  );
-  final staticResponse = NativeDirectResponse.preEncodedBytes(
-    headers: const <MapEntry<String, String>>[
-      MapEntry(HttpHeaders.contentTypeHeader, 'application/json'),
-    ],
-    bodyBytes: bodyBytes,
-  );
-  final done = serveNativeDirect(
-    (_) async => staticResponse,
-    host: host,
-    port: port,
-    echo: false,
-    http3: false,
-    nativeDirect: true,
-    shutdownSignal: shutdown.future,
-  );
-  final baseUri = Uri.parse('http://$host:$port');
-  await _waitUntilUp(baseUri.replace(path: '/bench'));
-  return _RunningServer(
-    engine: engine,
-    baseUri: baseUri,
-    shutdown: shutdown,
-    done: done,
-  );
-}
-
 Future<_RunningServer> _startFfiNativeDirectServer(
   Engine engine,
   String host,
@@ -897,8 +783,6 @@ Future<_RunningServer> _startFfiNativeDirectServer(
   final proxy = NativeProxyServer.start(
     host: host,
     port: port,
-    backendHost: InternetAddress.loopbackIPv4.address,
-    backendPort: 9,
     benchmarkMode: benchmarkModeStaticNativeDirect,
   );
   final done = Completer<void>();
@@ -929,8 +813,6 @@ Future<_RunningServer> _startFfiNativeDirectShapeServer(
   final proxy = NativeProxyServer.start(
     host: host,
     port: port,
-    backendHost: InternetAddress.loopbackIPv4.address,
-    backendPort: 9,
     benchmarkMode: benchmarkModeStaticServerNativeDirectShape,
   );
   final done = Completer<void>();

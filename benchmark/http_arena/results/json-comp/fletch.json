@@ -1,0 +1,21 @@
+{
+  "framework": "fletch",
+  "language": "Dart",
+  "rps": 18970,
+  "avg_latency": "26.99ms",
+  "p99_latency": "122.90ms",
+  "max_latency": "",
+  "cpu": "246.5%",
+  "memory": "411MiB",
+  "connections": 512,
+  "threads": 4,
+  "duration": "5s",
+  "pipeline": 1,
+  "bandwidth": "29.61MB/s",
+  "input_bw": "1.41MB/s",
+  "reconnects": 3590,
+  "status_2xx": 94850,
+  "status_3xx": 0,
+  "status_4xx": 0,
+  "status_5xx": 0
+}

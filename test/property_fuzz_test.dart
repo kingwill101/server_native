@@ -56,83 +56,78 @@ Future<void> _sendGarbage(int port, List<int> bytes) async {
 enum _Cmd { probe, garbage, abruptClose }
 
 void main() {
-  for (final nativeCallback in <bool>[true, false]) {
-    final mode = nativeCallback ? 'direct' : 'bridge';
-    group('chaos fuzz ($mode)', () {
-      late NativeHttpServer server;
-      late int port;
+  group('chaos fuzz (direct)', () {
+    late NativeHttpServer server;
+    late int port;
 
-      setUpAll(() async {
-        server = await NativeHttpServer.bind(
-          InternetAddress.loopbackIPv4,
-          0,
-          http3: false,
-          nativeCallback: nativeCallback,
-          shared: false,
-        );
-        server.listen(_handler);
-        port = server.port;
-      });
-
-      tearDownAll(() async {
-        await server.close(force: true);
-      });
-
-      test('server survives malformed byte spray', () async {
-        final runner = PropertyTestRunner<List<int>>(
-          Chaos.bytes(minLength: 0, maxLength: 2048),
-          (bytes) async {
-            await _sendGarbage(port, bytes);
-            await _probe(port);
-          },
-          PropertyConfig(
-            numTests: 40,
-            seed: 1234,
-            timeout: const Duration(seconds: 15),
-          ),
-        );
-
-        final result = await runner.run();
-        expect(result.success, isTrue, reason: result.report);
-      });
-
-      test('server survives command sequences', () async {
-        final runner = PropertyTestRunner<List<_Cmd>>(
-          Gen.oneOf(_Cmd.values).list(minLength: 1, maxLength: 12),
-          (commands) async {
-            for (var i = 0; i < commands.length; i++) {
-              switch (commands[i]) {
-                case _Cmd.probe:
-                  await _probe(port);
-                case _Cmd.garbage:
-                  await _sendGarbage(
-                    port,
-                    List<int>.generate(16 + i, (j) => (i * 31 + j * 7) % 256),
-                  );
-                case _Cmd.abruptClose:
-                  final socket = await Socket.connect(
-                    InternetAddress.loopbackIPv4,
-                    port,
-                    timeout: const Duration(seconds: 5),
-                  );
-                  socket.destroy();
-              }
-            }
-            await _probe(port);
-          },
-          PropertyConfig(
-            numTests: 30,
-            seed: 99,
-            timeout: const Duration(seconds: 20),
-          ),
-        );
-
-        final result = await runner.run();
-        expect(result.success, isTrue, reason: result.report);
-      });
+    setUpAll(() async {
+      server = await NativeHttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+        http3: false,
+        shared: false,
+      );
+      server.listen(_handler);
+      port = server.port;
     });
-  }
 
+    tearDownAll(() async {
+      await server.close(force: true);
+    });
+
+    test('server survives malformed byte spray', () async {
+      final runner = PropertyTestRunner<List<int>>(
+        Chaos.bytes(minLength: 0, maxLength: 2048),
+        (bytes) async {
+          await _sendGarbage(port, bytes);
+          await _probe(port);
+        },
+        PropertyConfig(
+          numTests: 40,
+          seed: 1234,
+          timeout: const Duration(seconds: 15),
+        ),
+      );
+
+      final result = await runner.run();
+      expect(result.success, isTrue, reason: result.report);
+    });
+
+    test('server survives command sequences', () async {
+      final runner = PropertyTestRunner<List<_Cmd>>(
+        Gen.oneOf(_Cmd.values).list(minLength: 1, maxLength: 12),
+        (commands) async {
+          for (var i = 0; i < commands.length; i++) {
+            switch (commands[i]) {
+              case _Cmd.probe:
+                await _probe(port);
+              case _Cmd.garbage:
+                await _sendGarbage(
+                  port,
+                  List<int>.generate(16 + i, (j) => (i * 31 + j * 7) % 256),
+                );
+              case _Cmd.abruptClose:
+                final socket = await Socket.connect(
+                  InternetAddress.loopbackIPv4,
+                  port,
+                  timeout: const Duration(seconds: 5),
+                );
+                socket.destroy();
+            }
+          }
+          await _probe(port);
+        },
+        PropertyConfig(
+          numTests: 30,
+          seed: 99,
+          timeout: const Duration(seconds: 20),
+        ),
+      );
+
+      final result = await runner.run();
+      expect(result.success, isTrue, reason: result.report);
+    });
+  });
   test('generated paths never produce 5xx (direct, ephemeral)', () async {
     final client = TestClient(
       NativeRequestHandler(_handler),

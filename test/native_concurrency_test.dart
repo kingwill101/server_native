@@ -13,11 +13,7 @@ Future<void> _exerciseListeners(int worker, bool native) async {
       for (var index = 0; index < 8; index++)
         () async {
           final server = native
-              ? await NativeHttpServer.bind(
-                  InternetAddress.loopbackIPv4,
-                  0,
-                  nativeCallback: false,
-                )
+              ? await NativeHttpServer.bind(InternetAddress.loopbackIPv4, 0)
               : await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
           servers.add(server);
           server.listen((request) async {

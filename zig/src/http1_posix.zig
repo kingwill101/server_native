@@ -51,6 +51,16 @@ pub const WakeSignal = struct {
     }
 };
 
+/// Toggles O_NONBLOCK on a socket fd (used by tick reactors; bridge
+/// and HTTP/2 threads keep fds blocking).
+pub fn setNonBlocking(fd: Fd, on: bool) !void {
+    const flags = std.posix.system.fcntl(fd, std.posix.F.GETFL, @as(c_int, 0));
+    if (flags < 0) return error.FcntlFailed;
+    const nonblock: c_int = @bitCast(std.posix.O{ .NONBLOCK = true });
+    const updated: c_int = if (on) flags | nonblock else flags & ~nonblock;
+    if (std.posix.system.fcntl(fd, std.posix.F.SETFL, updated) < 0) return error.FcntlFailed;
+}
+
 pub const Listener = struct {
     fd: Fd,
     port: u16,

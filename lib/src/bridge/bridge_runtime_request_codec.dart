@@ -137,11 +137,7 @@ final class BridgeRequestFrame {
     writer.writeString(protocol);
     writer.writeUint32(headerCount);
     for (var i = 0; i < headerCount; i++) {
-      _writeHeaderName(
-        writer,
-        headerNameAt(i),
-        tokenized: _encodeTokenizedHeaderFrameTypes,
-      );
+      _writeHeaderName(writer, headerNameAt(i), tokenized: true);
       writer.writeString(headerValueAt(i));
     }
     writer.writeBytes(bodyBytes);
@@ -202,11 +198,7 @@ final class BridgeRequestFrame {
     writer.writeString(protocol);
     writer.writeUint32(headerCount);
     for (var i = 0; i < headerCount; i++) {
-      _writeHeaderName(
-        writer,
-        headerNameAt(i),
-        tokenized: _encodeTokenizedHeaderFrameTypes,
-      );
+      _writeHeaderName(writer, headerNameAt(i), tokenized: true);
       writer.writeString(headerValueAt(i));
     }
     return writer.takeBytes();

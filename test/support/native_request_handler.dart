@@ -11,14 +11,9 @@ import 'package:server_testing/server_testing.dart';
 /// Zig transport over sockets. In-memory transport calls [handleRequest]
 /// with mock requests and never starts this server.
 final class NativeRequestHandler implements RequestHandler {
-  NativeRequestHandler(
-    this._handler, {
-    this.nativeCallback = true,
-    this.http2 = false,
-  });
+  NativeRequestHandler(this._handler, {this.http2 = false});
 
   final Future<void> Function(HttpRequest request) _handler;
-  final bool nativeCallback;
   final bool http2;
 
   NativeHttpServer? _server;
@@ -33,7 +28,6 @@ final class NativeRequestHandler implements RequestHandler {
       port,
       http2: http2,
       http3: false,
-      nativeCallback: nativeCallback,
       shared: false,
     );
     _server = server;
@@ -52,14 +46,9 @@ final class NativeRequestHandler implements RequestHandler {
 /// the serveNative entry point itself. Uses [TransportMode.ephemeralServer]
 /// semantics: a real socket on a reserved loopback port.
 final class ServeNativeRequestHandler implements RequestHandler {
-  ServeNativeRequestHandler(
-    this._handler, {
-    this.nativeCallback = false,
-    this.http2 = true,
-  });
+  ServeNativeRequestHandler(this._handler, {this.http2 = true});
 
   final Future<void> Function(HttpRequest request) _handler;
-  final bool nativeCallback;
   final bool http2;
 
   Completer<void>? _shutdown;
@@ -80,7 +69,6 @@ final class ServeNativeRequestHandler implements RequestHandler {
       echo: false,
       http2: http2,
       http3: false,
-      nativeCallback: nativeCallback,
       shutdownSignal: shutdown.future,
     );
     await _waitUntilConnectable(bindPort);

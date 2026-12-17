@@ -1,5 +1,9 @@
 # HttpArena-shaped benchmark (server_native vs dox)
 
+> Superseded as the cross-server comparison by the exact HttpArena harness
+> in [../http_arena/README.md](../http_arena/README.md). Kept as the earlier
+> local gcannon measurement history.
+
 `server.dart` mirrors the routes of the HttpArena dox harness
 (`frameworks/dox/lib/app/http/controllers/`) so `server_native` can be
 measured against `dox_http_server` with the same external load

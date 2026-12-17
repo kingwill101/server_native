@@ -88,7 +88,7 @@ pub const Session = struct {
     pub fn receive(self: *Session, bytes: []const u8) Error!usize {
         try self.alive();
         var offset: usize = 0;
-        // Inspect only the fixed-size legacy PRIORITY and WINDOW_UPDATE frames.
+        // Inspect only the fixed-size PRIORITY and WINDOW_UPDATE frames.
         // All HPACK, stream state, frame sizing and other parsing stays in nghttp2.
         while (offset < bytes.len and !self.terminating) {
             if (self.preface_left != 0) {
@@ -768,7 +768,7 @@ fn expectControl(session: *Session, kind: u8, stream: u32, code: u32) !void {
     }
 }
 
-test "HTTP2 fragmented legacy PRIORITY rejects self dependency" {
+test "HTTP2 fragmented PRIORITY rejects self dependency" {
     const wire = [_]u8{ 0, 0, 5, 2, 0, 0, 0, 0, 1, 0, 0, 0, 1, 15 };
     for (1..wire.len + 1) |fragment| {
         var probe = Probe{};

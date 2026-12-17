@@ -16,12 +16,7 @@ Future<HttpServer> bind(String mode, {bool secure = false}) async {
     return HttpServer.bindSecure('127.0.0.1', 0, context);
   }
   if (!secure) {
-    return NativeHttpServer.bind(
-      '127.0.0.1',
-      0,
-      http3: false,
-      nativeCallback: mode == 'direct',
-    );
+    return NativeHttpServer.bind('127.0.0.1', 0, http3: false);
   }
   return NativeHttpServer.bindSecure(
     '127.0.0.1',
@@ -29,12 +24,11 @@ Future<HttpServer> bind(String mode, {bool secure = false}) async {
     certificatePath: cert,
     keyPath: key,
     http3: false,
-    nativeCallback: mode == 'direct',
   );
 }
 
 void main() {
-  for (final mode in ['sdk', 'direct', 'bridge']) {
+  for (final mode in ['sdk', 'direct']) {
     for (final paused in [false, true]) {
       test(
         '$mode closes with ${paused ? "paused" : "no"} request listener',

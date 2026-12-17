@@ -62,7 +62,6 @@ Future<bool> _supportsLoopbackIPv6() async {
 
 Future<_RunningFfiServer> _startServer(
   Engine engine, {
-  bool nativeCallback = false,
   bool http2 = true,
 }) async {
   final shutdown = Completer<void>();
@@ -74,7 +73,6 @@ Future<_RunningFfiServer> _startServer(
     echo: false,
     http2: http2,
     http3: false,
-    nativeCallback: nativeCallback,
     shutdownSignal: shutdown.future,
   );
 
@@ -90,7 +88,6 @@ Future<_RunningFfiServer> _startServer(
 
 Future<_RunningNativeMultiServer> _startMultiServer(
   Engine engine, {
-  bool nativeCallback = false,
   int listeners = 2,
 }) async {
   final shutdown = Completer<void>();
@@ -111,7 +108,6 @@ Future<_RunningNativeMultiServer> _startMultiServer(
     binds: binds,
     echo: false,
     http3: false,
-    nativeCallback: nativeCallback,
     shutdownSignal: shutdown.future,
   );
 
@@ -308,7 +304,7 @@ void main() {
       ..get('/ping', (ctx) async => ctx.json({'ok': true}));
 
     final client = TestClient(
-      ServeNativeRequestHandler(engine.handleRequest, nativeCallback: false),
+      ServeNativeRequestHandler(engine.handleRequest),
       mode: TransportMode.ephemeralServer,
     );
     addTearDown(client.close);
@@ -324,7 +320,7 @@ void main() {
       ..get('/ping', (ctx) async => ctx.json({'ok': true}));
 
     final client = TestClient(
-      ServeNativeRequestHandler(engine.handleRequest, nativeCallback: true),
+      ServeNativeRequestHandler(engine.handleRequest),
       mode: TransportMode.ephemeralServer,
     );
     addTearDown(client.close);
@@ -363,7 +359,7 @@ void main() {
       final engine = Engine()
         ..get('/ping', (ctx) async => ctx.json({'ok': true}));
 
-      final running = await _startMultiServer(engine, nativeCallback: true);
+      final running = await _startMultiServer(engine);
       final client = HttpClient();
       try {
         for (final baseUri in running.baseUris) {
@@ -562,7 +558,7 @@ void main() {
     () async {
       final engine = Engine()..ws('/ws', _EchoWebSocketHandler());
 
-      final running = await _startServer(engine, nativeCallback: true);
+      final running = await _startServer(engine);
       final uri = running.baseUri.replace(scheme: 'ws', path: '/ws');
 
       final socket = await WebSocket.connect(uri.toString());

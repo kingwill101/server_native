@@ -2,6 +2,7 @@ const std = @import("std");
 const abi = @import("abi.zig");
 const event_queue = @import("event_queue.zig");
 const bridge_protocol = @import("bridge_protocol.zig");
+const reactor_mod = @import("reactor.zig");
 const proxy_http1 = @import("proxy_http1.zig");
 const proxy_http2 = @import("proxy_http2.zig");
 const proxy_http3 = @import("proxy_http3.zig");
@@ -55,15 +56,20 @@ pub const ProxyServer = struct {
     listener: http1.Listener,
     accept_thread: ?std.Thread = null,
     port: u16,
-    backend_kind: u8 = 0,
     benchmark_mode: u8 = 0,
-    backend_host: []const u8 = &.{},
-    backend_path: []const u8 = &.{},
-    backend_port: u16 = 0,
     tls: ?http1.TlsContext = null,
     http2_enabled: bool = false,
     http3: ?*proxy_http3.Runtime(ProxyServer) = null,
     event_port: std.atomic.Value(i64) = .init(0),
+    /// Server-level response wake: signaled on every empty-to-nonempty
+    /// pending transition so HTTP/2/HTTP/3 workers can drain responses
+    /// without a per-request eventfd.
+    response_wake: ?http1.WakeSignal = null,
+    /// Tick reactors registered by Dart isolates (one each). The acceptor
+    /// dispatches direct-mode sockets to the least-loaded one; empty
+    /// means no direct handler is listening yet.
+    reactors: std.ArrayListUnmanaged(*reactor_mod.Reactor) = .empty,
+    reactors_mutex: Mutex = .{},
 
     pub fn setEventPort(self: *ProxyServer, port: i64) void {
         self.event_port.store(port, .release);
@@ -95,7 +101,7 @@ pub const ProxyServer = struct {
         if (config.host == null) return null;
         const host = std.mem.span(config.host);
         if (host.len == 0) return null;
-        if (config.backend_kind > 1 or config.benchmark_mode > 2) return null;
+        if (config.benchmark_mode > 2) return null;
         const listener = http1.listen(
             allocator,
             host,
@@ -117,32 +123,14 @@ pub const ProxyServer = struct {
                 return null;
             };
         }
-        const backend_host = if (config.backend_host) |ptr| allocator.dupe(u8, std.mem.span(ptr)) catch {
-            if (tls) |*context| context.deinit();
-            var owned_listener = listener;
-            owned_listener.close();
-            return null;
-        } else &.{};
-        const backend_path = if (config.backend_path) |ptr| allocator.dupe(u8, std.mem.span(ptr)) catch {
-            allocator.free(@constCast(backend_host));
-            if (tls) |*context| context.deinit();
-            var owned_listener = listener;
-            owned_listener.close();
-            return null;
-        } else &.{};
-
         const queue = allocator.create(event_queue.Queue) catch {
             var owned_listener = listener;
             owned_listener.close();
-            allocator.free(@constCast(backend_host));
-            allocator.free(@constCast(backend_path));
             if (tls) |*context| context.deinit();
             return null;
         };
         queue.* = event_queue.Queue.init(allocator, event_queue.max_queue_slots) catch {
             allocator.destroy(queue);
-            allocator.free(@constCast(backend_host));
-            allocator.free(@constCast(backend_path));
             if (tls) |*context| context.deinit();
             return null;
         };
@@ -152,8 +140,6 @@ pub const ProxyServer = struct {
             allocator.destroy(queue);
             var owned_listener = listener;
             owned_listener.close();
-            allocator.free(@constCast(backend_host));
-            allocator.free(@constCast(backend_path));
             if (tls) |*context| context.deinit();
             return null;
         };
@@ -163,13 +149,13 @@ pub const ProxyServer = struct {
             .pending = std.AutoHashMap(u64, PendingResponse).init(allocator),
             .listener = listener,
             .port = listener.port,
-            .backend_kind = config.backend_kind,
             .benchmark_mode = config.benchmark_mode,
-            .backend_host = backend_host,
-            .backend_path = backend_path,
-            .backend_port = config.backend_port,
             .tls = tls,
             .http2_enabled = config.http2 != 0,
+        };
+        server.response_wake = http1.WakeSignal.init() catch {
+            server.stop();
+            return null;
         };
         if (config.http3 != 0 and tls != null) {
             server.http3 = proxy_http3.Runtime(ProxyServer).create(server, std.mem.span(config.tls_cert_path), std.mem.span(config.tls_key_path), if (config.tls_cert_password) |password| std.mem.span(password) else null, config.shared != 0) catch {
@@ -182,17 +168,7 @@ pub const ProxyServer = struct {
             };
         }
         server.accept_thread = std.Thread.spawn(.{}, acceptLoop, .{server}) catch {
-            if (server.http3 != null) {
-                server.stop();
-                return null;
-            }
-            server.queue.deinit();
-            allocator.destroy(server.queue);
-            server.listener.close();
-            allocator.free(@constCast(server.backend_host));
-            allocator.free(@constCast(server.backend_path));
-            if (server.tls) |*context| context.deinit();
-            allocator.destroy(server);
+            server.stop();
             return null;
         };
         out_port.* = listener.port;
@@ -215,7 +191,12 @@ pub const ProxyServer = struct {
         self.connections_mutex.lock();
         defer self.connections_mutex.unlock();
         for (self.connections.items) |fd| {
-            if (std.mem.indexOfScalar(http1.Fd, self.detached_connections.items, fd) == null) http1.shutdownBoth(fd);
+            if (std.mem.indexOfScalar(http1.Fd, self.detached_connections.items, fd) != null) continue;
+            // Reactor-owned detached forwarding survives closeHttp:
+            // its fd stays open until forwarding ends (the reactor
+            // closes it via the normal finish path).
+            if (self.reactorOwnsDetachedFd(fd)) continue;
+            http1.shutdownBoth(fd);
         }
         if (self.http3) |runtime| runtime.beginShutdown();
     }
@@ -234,6 +215,7 @@ pub const ProxyServer = struct {
             thread.join();
             self.accept_thread = null;
         }
+        self.teardownWake();
         while (self.active_connections.load(.acquire) != 0) {
             std.atomic.spinLoopHint();
         }
@@ -253,10 +235,16 @@ pub const ProxyServer = struct {
         self.pending_mutex.unlock();
         self.pending_mutex.deinit();
         self.connections_mutex.deinit();
-        self.allocator.free(@constCast(self.backend_host));
-        self.allocator.free(@constCast(self.backend_path));
         if (self.tls) |*context| context.deinit();
         self.allocator.destroy(self);
+    }
+
+    fn teardownWake(self: *ProxyServer) void {
+        self.stopped.store(true, .release);
+        if (self.response_wake) |*wake| {
+            wake.close();
+            self.response_wake = null;
+        }
     }
 
     /// The mutex protects both registration and shutdown from descriptor reuse.
@@ -313,48 +301,163 @@ pub const ProxyServer = struct {
                 break;
             }
             _ = self.active_connections.fetchAdd(1, .acq_rel);
-            const thread = std.Thread.spawn(.{}, connectionLoop, .{ self, connection }) catch {
-                self.closeConnection(&connection);
-                _ = self.active_connections.fetchSub(1, .acq_rel);
+            // Routing by feature: benchmark mode without a reactor
+            // gets a dedicated static-response thread; TLS
+            // connections get a short handshake thread that then
+            // submits to a tick reactor (or serves HTTP/2 when ALPN
+            // negotiated h2); plaintext connections go straight to
+            // a reactor. A missing reactor outside benchmark mode
+            // is a configuration error, not a reason to fall back
+            // to thread serving.
+            if (self.benchmark_mode != 0 and !self.hasReactors()) {
+                const thread = std.Thread.spawn(.{}, benchmarkConnectionLoop, .{ self, connection }) catch {
+                    self.closeConnection(&connection);
+                    _ = self.active_connections.fetchSub(1, .acq_rel);
+                    continue;
+                };
+                thread.detach();
                 continue;
-            };
-            thread.detach();
+            }
+            if (self.tls != null) {
+                const thread = std.Thread.spawn(.{}, tlsHandshakeLoop, .{ self, connection }) catch {
+                    self.closeConnection(&connection);
+                    _ = self.active_connections.fetchSub(1, .acq_rel);
+                    continue;
+                };
+                thread.detach();
+                continue;
+            }
+            if (self.dispatchToReactor(connection)) continue;
+            self.closeConnection(&connection);
+            _ = self.active_connections.fetchSub(1, .acq_rel);
         }
     }
 
-    fn connectionLoop(self: *ProxyServer, connection: http1.Connection) void {
-        var owned_connection = connection;
+    /// TLS handshake for one connection, off the acceptor
+    /// and reactor threads. On success the connection transfers to a
+    /// tick reactor (HTTP/1.1 ALPN) or stays here serving HTTP/2
+    /// (ALPN h2). Owns the connection and count until transfer.
+    fn tlsHandshakeLoop(self: *ProxyServer, connection_in: http1.Connection) void {
+        var owned_connection = connection_in;
+        var transferred = false;
+        defer if (!transferred) {
+            self.closeConnection(&owned_connection);
+            _ = self.active_connections.fetchSub(1, .acq_rel);
+        };
+        if (self.tls) |*context| {
+            owned_connection.acceptTls(context) catch return;
+        }
+        if (self.http2_enabled and owned_connection.isH2()) {
+            proxy_http2.serve(self.allocator, self, &owned_connection, &.{}) catch {};
+            return;
+        }
+        transferred = self.dispatchToReactor(owned_connection);
+    }
+
+    /// Benchmark-mode serving loop (one thread per connection). Takes
+    /// ownership of the connection and the active_connections count.
+    fn benchmarkConnectionLoop(self: *ProxyServer, connection_in: http1.Connection) void {
+        var owned_connection = connection_in;
+        var input: std.ArrayList(u8) = .empty;
         defer {
             self.closeConnection(&owned_connection);
             _ = self.active_connections.fetchSub(1, .acq_rel);
         }
+        defer input.deinit(self.allocator);
 
         if (self.tls) |*context| {
             owned_connection.acceptTls(context) catch return;
         }
-        var input: std.ArrayList(u8) = .empty;
-        defer input.deinit(self.allocator);
-        if (self.http2_enabled and (owned_connection.isH2() or owned_connection.hasHttp2Preface())) {
-            proxy_http2.serve(self.allocator, self, &owned_connection) catch {};
-            return;
-        }
         while (!self.stopped.load(.acquire)) {
             owned_connection.response_started = false;
-            const keep_alive = proxy_http1.serveConnection(self.allocator, self, &owned_connection, &input) catch |err| {
-                if (std.c.getenv("SERVER_NATIVE_DEBUG") != null) {
-                    std.debug.print("serveConnection error: {s}\n", .{@errorName(err)});
-                }
-                if (self.stopped.load(.acquire) or owned_connection.response_started or err == error.InvalidRequest) break;
-                if (err == error.InvalidRequestTarget or err == error.InvalidTransferEncoding) {
+            const keep_alive = proxy_http1.serveBenchmarkConnection(self.allocator, self, &owned_connection, &input) catch |err| {
+                if (!owned_connection.response_started and err != error.InvalidRequest) {
                     http1.sendAllConnection(&owned_connection, "HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n") catch {};
-                    break;
                 }
-                const fallback = "HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
-                http1.sendAllConnection(&owned_connection, fallback) catch {};
                 break;
             };
             if (!keep_alive) break;
         }
+    }
+
+    /// HTTP/2 serving for one reactor-handed-off connection with its
+    /// buffered preface bytes. Owns the connection, the input buffer,
+    /// and the active_connections count.
+    fn http2ConnectionLoop(self: *ProxyServer, connection_in: http1.Connection, input_owned: std.ArrayList(u8)) void {
+        var owned_connection = connection_in;
+        var input = input_owned;
+        defer {
+            self.closeConnection(&owned_connection);
+            _ = self.active_connections.fetchSub(1, .acq_rel);
+        }
+        defer input.deinit(self.allocator);
+        proxy_http2.serve(self.allocator, self, &owned_connection, input.items) catch {};
+    }
+
+    fn hasReactors(self: *ProxyServer) bool {
+        self.reactors_mutex.lock();
+        defer self.reactors_mutex.unlock();
+        return self.reactors.items.len != 0;
+    }
+
+    /// Registers a reactor for acceptor dispatch. Called from Dart's
+    /// isolate thread when the isolate starts ticking.
+    pub fn registerReactor(self: *ProxyServer, reactor: *reactor_mod.Reactor) void {
+        self.reactors_mutex.lock();
+        defer self.reactors_mutex.unlock();
+        self.reactors.append(self.allocator, reactor) catch {};
+    }
+
+    /// Removes a reactor from dispatch; called before destroy so no new
+    /// sockets arrive after the last tick.
+    pub fn unregisterReactor(self: *ProxyServer, reactor: *reactor_mod.Reactor) void {
+        self.reactors_mutex.lock();
+        defer self.reactors_mutex.unlock();
+        for (self.reactors.items, 0..) |candidate, i| {
+            if (candidate == reactor) {
+                _ = self.reactors.swapRemove(i);
+                return;
+            }
+        }
+    }
+
+    /// Whether any registered reactor owns [fd] as an actively
+    /// detached-forwarding connection (excluded from closeHttp).
+    fn reactorOwnsDetachedFd(self: *ProxyServer, fd: http1.Fd) bool {
+        self.reactors_mutex.lock();
+        defer self.reactors_mutex.unlock();
+        for (self.reactors.items) |reactor| {
+            if (reactor.ownsDetachedFd(fd)) return true;
+        }
+        return false;
+    }
+
+    /// Hands a freshly accepted socket to the least-loaded reactor.
+    /// Returns false when no reactor is registered or all reject.
+    fn dispatchToReactor(self: *ProxyServer, connection: http1.Connection) bool {
+        self.reactors_mutex.lock();
+        defer self.reactors_mutex.unlock();
+        var best: ?*reactor_mod.Reactor = null;
+        var best_load: u32 = std.math.maxInt(u32);
+        for (self.reactors.items) |reactor| {
+            const load = reactor.connections.load(.monotonic);
+            if (load < best_load) {
+                best_load = load;
+                best = reactor;
+            }
+        }
+        const reactor = best orelse return false;
+        return reactor.submit(connection);
+    }
+
+    /// Spawns an HTTP/2 serving thread for a reactor-handed-off
+    /// connection. On success the thread owns `connection`, `input`,
+    /// and the active_connections count; on failure the caller still
+    /// owns all three.
+    pub fn spawnHttp2Connection(self: *ProxyServer, connection: http1.Connection, input: std.ArrayList(u8)) bool {
+        const thread = std.Thread.spawn(.{}, http2ConnectionLoop, .{ self, connection, input }) catch return false;
+        thread.detach();
+        return true;
     }
 
     pub fn registerRequest(self: *ProxyServer, request_id: u64) bool {
@@ -363,18 +466,6 @@ pub const ProxyServer = struct {
         if (self.pending.count() >= max_pending_requests or self.pending.contains(request_id)) return false;
         self.pending.put(request_id, .{}) catch return false;
         return true;
-    }
-
-    /// Pushes a request frame to Dart with backpressure: when the bounded
-    /// queue is full the calling worker waits and retries instead of
-    /// failing the request. Workers are thread-per-connection, so blocking
-    /// here is safe; it mirrors the HTTP/3 path, which refunds credit and
-    /// retries on its next turn instead of erroring.
-    pub fn pushRequestFrame(self: *ProxyServer, request_id: u64, payload: []const u8) !void {
-        self.queue.pushWait(@bitCast(request_id), payload, &self.stopped) catch |err| {
-            if (err == error.QueueFull) return error.RequestQueueClosed;
-            return err;
-        };
     }
 
     pub const PushResult = enum(u8) { closed = 0, accepted = 1, full = 2 };
@@ -390,7 +481,7 @@ pub const ProxyServer = struct {
         defer self.pending_mutex.unlock();
         const response = self.pending.getPtr(request_id) orelse return .closed;
         if (length > self.response_limit) return .closed;
-        // A finite legacy frame larger than the streaming watermark can occupy
+        // A finite frame larger than the streaming watermark can occupy
         // an otherwise empty stream queue, within the server-wide byte budget.
         if (length > self.response_limit - self.pending_bytes or
             (response.bytes != 0 and length > self.stream_response_limit -| response.bytes) or
@@ -414,6 +505,7 @@ pub const ProxyServer = struct {
         self.pending_frames += 1;
         if (was_empty) {
             if (response.wake) |*wake| wake.signal();
+            if (self.response_wake) |*wake| wake.signal();
         }
         return .accepted;
     }
@@ -484,15 +576,6 @@ pub const ProxyServer = struct {
             return frame;
         }
         return null;
-    }
-
-    pub fn bridgeEnabled(self: *ProxyServer) bool {
-        return self.backend_host.len != 0 or self.backend_path.len != 0;
-    }
-
-    pub fn connectBackend(self: *ProxyServer) !http1.Connection {
-        if (self.backend_kind == 1) return http1.connectUnix(self.backend_path);
-        return http1.connectTcp(self.allocator, self.backend_host, self.backend_port);
     }
 
     pub fn discardRequest(self: *ProxyServer, request_id: u64) void {
@@ -603,51 +686,6 @@ test "empty response frames are bounded by slot count" {
     try std.testing.expectEqual(@as(usize, 0), server.pending_frames);
 }
 
-test "pushRequestFrame waits for queue space instead of failing the request" {
-    var config = std.mem.zeroes(c.ServerNativeProxyConfig);
-    config.host = "127.0.0.1";
-    var port: u16 = 0;
-    const server = ProxyServer.create(&config, &port) orelse return error.OutOfMemory;
-    defer server.stop();
-
-    // Fill the bounded request queue to capacity.
-    for (0..event_queue.max_queue_slots) |i| {
-        try server.queue.push(@intCast(i), "x");
-    }
-    try std.testing.expectError(error.QueueFull, server.queue.push(999, "x"));
-
-    const PushState = struct {
-        server: *ProxyServer,
-        finished: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
-        fn run(self: *@This()) void {
-            self.server.pushRequestFrame(7, "blocked") catch return;
-            self.finished.store(true, .release);
-        }
-    };
-    const done = try std.testing.allocator.create(PushState);
-    done.* = .{ .server = server };
-    defer std.testing.allocator.destroy(done);
-    const thread = try std.Thread.spawn(.{}, PushState.run, .{done});
-
-    // The push must still be waiting while the queue stays full.
-    var ts = std.posix.timespec{ .sec = 0, .nsec = 50 * std.time.ns_per_ms };
-    _ = std.c.nanosleep(&ts, null);
-    try std.testing.expect(!done.finished.load(.acquire));
-
-    const first = server.queue.pop().?;
-    server.queue.release(first);
-    thread.join();
-    try std.testing.expect(done.finished.load(.acquire));
-
-    // The formerly blocked payload is now queued.
-    var found = false;
-    while (server.queue.pop()) |event| {
-        defer server.queue.release(event);
-        if (std.mem.eql(u8, event.payload, "blocked")) found = true;
-    }
-    try std.testing.expect(found);
-}
-
 test "tripwire: push response alloc failure rejects without queueing" {
     var config = std.mem.zeroes(c.ServerNativeProxyConfig);
     config.host = "127.0.0.1";
@@ -720,9 +758,6 @@ test "proxy rejects invalid configuration without modifying the output port" {
     config.host = "";
     try std.testing.expect(ProxyServer.create(&config, &port) == null);
     config.host = "127.0.0.1";
-    config.backend_kind = 2;
-    try std.testing.expect(ProxyServer.create(&config, &port) == null);
-    config.backend_kind = 0;
     config.benchmark_mode = 3;
     try std.testing.expect(ProxyServer.create(&config, &port) == null);
     config.benchmark_mode = 0;

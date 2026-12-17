@@ -3,10 +3,13 @@
 The harness uses Zig. Numerical snapshots below predate Rust removal and are
 historical Rust measurements, not current Zig performance claims.
 
-For current, externally-measured performance (HttpArena-shaped profiles
-via gcannon, server pinned to 2 cores, vs `dart:io`), see
-[dox/README.md](dox/README.md). The framework harness below uses an
-in-process client and remains a directional transport-comparison tool.
+For the exact HttpArena benchmark (the harness behind the Dox article,
+`dart-io`/`dart-zig`/`dox`/`fletch` entries, arena `validate.sh` +
+`benchmark-lite.sh` unmodified), see [http_arena/README.md](http_arena/README.md).
+An earlier mirrored-profile local harness with gcannon numbers lives in
+[dox/README.md](dox/README.md); it is history, not the cross-server
+comparison. The framework harness below uses an in-process client and
+remains a directional transport-comparison tool.
 
 # Framework Benchmarks
 

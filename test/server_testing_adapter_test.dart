@@ -29,34 +29,32 @@ Future<void> _jsonHandler(HttpRequest request) async {
 
 void main() {
   group('NativeRequestHandler (ephemeralServer)', () {
-    for (final nativeCallback in <bool>[true, false]) {
-      test('serves JSON over ${nativeCallback ? 'direct' : 'bridge'}', () async {
-        final client = TestClient(
-          NativeRequestHandler(_jsonHandler, nativeCallback: nativeCallback),
-          mode: TransportMode.ephemeralServer,
+    test('serves JSON over direct', () async {
+      final client = TestClient(
+        NativeRequestHandler(_jsonHandler),
+        mode: TransportMode.ephemeralServer,
+      );
+      addTearDown(client.close);
+
+      final response = await client.get('/user');
+      response
+        ..assertStatus(HttpStatus.ok)
+        ..assertJson(
+          (json) => json
+            ..has('id')
+            ..where('id', 7)
+            ..where('name', 'Ada')
+            ..where('tags.0', 'a'),
         );
-        addTearDown(client.close);
 
-        final response = await client.get('/user');
-        response
-          ..assertStatus(HttpStatus.ok)
-          ..assertJson(
-            (json) => json
-              ..has('id')
-              ..where('id', 7)
-              ..where('name', 'Ada')
-              ..where('tags.0', 'a'),
-          );
+      final echoed = await client.postJson('/echo', {'hello': 'world'});
+      echoed
+        ..assertStatus(HttpStatus.ok)
+        ..assertJsonContains(<String, Object?>{'echo': '{"hello":"world"}'});
 
-        final echoed = await client.postJson('/echo', {'hello': 'world'});
-        echoed
-          ..assertStatus(HttpStatus.ok)
-          ..assertJsonContains(<String, Object?>{'echo': '{"hello":"world"}'});
-
-        final missing = await client.get('/missing');
-        missing.assertStatus(HttpStatus.notFound);
-      });
-    }
+      final missing = await client.get('/missing');
+      missing.assertStatus(HttpStatus.notFound);
+    });
   });
 
   test('NativeRequestHandler dispatches in-memory requests', () async {

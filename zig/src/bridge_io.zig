@@ -62,7 +62,7 @@ pub fn decodeResponseFrame(
 ) !void {
     if (frame.len < 2 or frame[0] != bridge_protocol.protocol_version) return error.InvalidResponse;
     switch (frame[1]) {
-        2, 12 => {
+        12 => {
             var offset: usize = 2;
             response.ready = true;
             response.status = normalizeStatus(try readU16(frame, &offset));
@@ -71,7 +71,7 @@ pub fn decodeResponseFrame(
             if (offset != frame.len) return error.InvalidResponse;
             done.* = true;
         },
-        6, 14 => {
+        14 => {
             var offset: usize = 2;
             response.ready = true;
             response.status = normalizeStatus(try readU16(frame, &offset));

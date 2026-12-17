@@ -3,8 +3,12 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
+import 'tick_abi.dart';
 import 'transport_config.dart';
 import 'transport_types.dart';
+
+export 'tick_abi.dart'
+    show TickBits, TickExchangeView, TickHeaderSlot, TickMethod;
 
 export 'transport_types.dart';
 
@@ -36,6 +40,85 @@ abstract base class NativeTransport {
     ffi.Pointer<ffi.Uint64> length,
   );
   void freePayload(ffi.Pointer<ffi.Uint8> payload, int length);
+
+  /// Whether this transport can run the synchronous tick reactor. The
+  /// Zig backend can; others keep the queued poll loop.
+  bool get tickSupported => false;
+
+  /// Creates a tick reactor. The transport owns the waiter wake port
+  /// (closed on transport close). The returned pointer is opaque;
+  /// exchanges come from [tickReactor] and stay valid until responded
+  /// to or the reactor is destroyed.
+  ffi.Pointer<ffi.Void> createTickReactor() =>
+      throw UnsupportedError('tick reactor not supported by this transport');
+
+  /// Registers the callback invoked (on the isolate) when the reactor
+  /// waiter posts a wakeup. Set before the first tick.
+  set tickWakeupHandler(void Function()? handler) =>
+      throw UnsupportedError('tick reactor not supported by this transport');
+
+  /// Runs one tick on [reactor], waiting at most [waitUs] microseconds
+  /// for work. Returns the ready exchange views (at most [maxViews]) and
+  /// whether more work remains for Dart (`pending`).
+  ({List<ffi.Pointer<TickExchangeView>> views, bool pending}) tickReactor(
+    ffi.Pointer<ffi.Void> reactor, {
+    required int waitUs,
+    required int maxViews,
+  }) => throw UnsupportedError('tick reactor not supported by this transport');
+
+  /// Arms the reactor waiter; call only after a tick reported no
+  /// pending work. The waiter posts one message to the create port when
+  /// the reactor has events or its next deadline expires.
+  void armTickReactor(ffi.Pointer<ffi.Void> reactor) =>
+      throw UnsupportedError('tick reactor not supported by this transport');
+
+  /// Pulls the next body slice of a streamed exchange [view]. Returns 1
+  /// with a borrowed slice in [outPtr]/[outLen] (copy before the next
+  /// call or tick), 0 when no body bytes are buffered yet, -1 at end of
+  /// body, and -2 on error.
+  int readTickChunk(
+    ffi.Pointer<TickExchangeView> view,
+    ffi.Pointer<ffi.Pointer<ffi.Uint8>> outPtr,
+    ffi.Pointer<ffi.UintPtr> outLen,
+  ) => throw UnsupportedError('tick reactor not supported by this transport');
+
+  /// Starts a streamed response for [view] with a full head segment
+  /// ([head] includes the final blank line). [chunked] selects HTTP
+  /// chunk framing for following chunks; [detach] switches to raw
+  /// detached-socket forwarding after the head. Follow with
+  /// [respondTickChunk] calls and one [respondTickEnd].
+  void respondTickStart(
+    ffi.Pointer<TickExchangeView> view,
+    Uint8List head,
+    bool closeAfter, {
+    required bool chunked,
+    bool detach = false,
+  }) => throw UnsupportedError('tick reactor not supported by this transport');
+
+  /// Queues one framed chunk of a streamed response. [chunk] is
+  /// borrowed for the call only.
+  void respondTickChunk(ffi.Pointer<TickExchangeView> view, Uint8List chunk) =>
+      throw UnsupportedError('tick reactor not supported by this transport');
+
+  /// Ends a streamed response for [view].
+  void respondTickEnd(ffi.Pointer<TickExchangeView> view) =>
+      throw UnsupportedError('tick reactor not supported by this transport');
+
+  /// Aborts [view]'s exchange after a handler failure: queued
+  /// segments flush, then the connection closes (no graceful end).
+  void abortTick(ffi.Pointer<TickExchangeView> view) =>
+      throw UnsupportedError('tick reactor not supported by this transport');
+
+  /// Records a full-wire response for [view]. Any [wire] bytes are copied
+  /// to native memory; ownership of the copy transfers to the reactor.
+  void respondTickReactor(
+    ffi.Pointer<TickExchangeView> view,
+    Uint8List wire,
+    bool closeAfter,
+  ) => throw UnsupportedError('tick reactor not supported by this transport');
+
+  /// Destroys a reactor from [createTickReactor]. Nullptr is a no-op.
+  void destroyTickReactor(ffi.Pointer<ffi.Void> reactor) {}
 
   bool pushDirectResponseFrame(int requestId, Uint8List payload) {
     if (closed) return false;

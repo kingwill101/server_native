@@ -40,8 +40,7 @@ Future<void> _serveWithNativeProxy({
   required bool requestClientCertificate,
   required bool http2,
   required bool http3,
-  bool nativeDirectCallback = false,
-  required _BridgeHandleFrame handleFrame,
+  NativeDirectHandler? tickDirectHandler,
   required _BridgeHandleStream handleStream,
   _BridgeHandlePayload? handlePayload,
   void Function()? onEcho,
@@ -61,8 +60,7 @@ Future<void> _serveWithNativeProxy({
     requestClientCertificate: requestClientCertificate,
     http2: http2,
     http3: http3,
-    nativeDirectCallback: nativeDirectCallback,
-    handleFrame: handleFrame,
+    tickDirectHandler: tickDirectHandler,
     handleStream: handleStream,
     handlePayload: handlePayload,
     onEcho: onEcho,
@@ -75,7 +73,7 @@ Future<void> _serveWithNativeProxy({
   await running.done;
 }
 
-/// Starts the native proxy process, bridge server, and shutdown wiring.
+/// Starts the native proxy process and shutdown wiring.
 ///
 /// Returns when startup is complete and the runtime is ready to accept traffic.
 Future<_RunningProxy> _startNativeProxy({
@@ -89,8 +87,7 @@ Future<_RunningProxy> _startNativeProxy({
   required bool requestClientCertificate,
   required bool http2,
   required bool http3,
-  bool nativeDirectCallback = false,
-  required _BridgeHandleFrame handleFrame,
+  NativeDirectHandler? tickDirectHandler,
   required _BridgeHandleStream handleStream,
   _BridgeHandlePayload? handlePayload,
   void Function()? onEcho,
@@ -100,7 +97,6 @@ Future<_RunningProxy> _startNativeProxy({
   String? tlsCertPassword,
   bool installSignalHandlers = true,
   _ProxyConnectionCounters? connectionCounters,
-  Duration? Function()? idleTimeoutProvider,
 }) async {
   // Ensure native symbol resolution and ABI compatibility are available.
   final abiVersion = transportAbiVersion();
@@ -146,87 +142,33 @@ Future<_RunningProxy> _startNativeProxy({
     },
   );
 
-  _BridgeBinding? bridgeBinding;
-  StreamSubscription<Socket>? bridgeSubscription;
-  late final NativeProxyServer proxy;
-  try {
-    if (nativeDirectCallback) {
-      final directPayloadHandler = handlePayload;
-      if (directPayloadHandler == null) {
-        throw StateError(
-          'nativeDirectCallback requires a payload-based direct handler',
-        );
-      }
-      proxy = _startNativeDirectProxy(
-        host: host,
-        port: port,
-        backlog: backlog,
-        v6Only: v6Only,
-        shared: shared,
-        requestClientCertificate: requestClientCertificate,
-        enableHttp2: enableHttp2,
-        enableHttp3: enableHttp3,
-        tlsCertPath: tlsCertPath,
-        tlsKeyPath: tlsKeyPath,
-        tlsCertPassword: tlsCertPassword,
-        directPayloadHandler: directPayloadHandler,
-        handleStream: trackedStream,
-        onSocketOpened: connectionCounters?.onSocketOpened,
-        // Direct callback mode does not expose real socket lifecycle events.
-        // Keep synthetic connection slots until shutdown so connectionsInfo()
-        // can report idle keep-alive style state between requests.
-        onSocketClosed: null,
-        onRequestStarted: connectionCounters?.onRequestStarted,
-        onRequestCompleted: connectionCounters?.onRequestCompleted,
-      );
-    } else {
-      bridgeBinding = await _bindBridgeServer();
-      final bridgeServer = bridgeBinding.server;
-      bridgeSubscription = bridgeServer.listen((socket) {
-        connectionCounters?.onSocketOpened();
-        try {
-          socket.setOption(SocketOption.tcpNoDelay, true);
-        } catch (_) {}
-        // ignore: discarded_futures
-        _handleBridgeSocket(
-          socket,
-          handleFrame: handleFrame,
-          handleStream: trackedStream,
-          handlePayload: handlePayload,
-          idleTimeoutProvider: idleTimeoutProvider,
-          onRequestStarted: connectionCounters?.onRequestStarted,
-          onRequestCompleted: connectionCounters?.onRequestCompleted,
-          onSocketClosed: connectionCounters?.onSocketClosed,
-        );
-      });
-
-      proxy = NativeProxyServer.start(
-        host: host,
-        port: port,
-        backendHost: bridgeBinding.backendHost,
-        backendPort: bridgeBinding.backendPort,
-        backendKind: bridgeBinding.backendKind,
-        backendPath: bridgeBinding.backendPath,
-        backlog: backlog,
-        v6Only: v6Only,
-        shared: shared,
-        requestClientCertificate: requestClientCertificate,
-        enableHttp2: enableHttp2,
-        enableHttp3: enableHttp3,
-        tlsCertPath: tlsCertPath,
-        tlsKeyPath: tlsKeyPath,
-        tlsCertPassword: tlsCertPassword,
-      );
-    }
-  } catch (error) {
-    if (bridgeSubscription != null) {
-      await bridgeSubscription.cancel();
-    }
-    if (bridgeBinding != null) {
-      await bridgeBinding.dispose();
-    }
-    rethrow;
+  final directPayloadHandler = handlePayload;
+  if (directPayloadHandler == null) {
+    throw StateError('a payload-based direct handler is required');
   }
+  final proxy = _startNativeDirectProxy(
+    host: host,
+    port: port,
+    backlog: backlog,
+    v6Only: v6Only,
+    shared: shared,
+    requestClientCertificate: requestClientCertificate,
+    enableHttp2: enableHttp2,
+    enableHttp3: enableHttp3,
+    tlsCertPath: tlsCertPath,
+    tlsKeyPath: tlsKeyPath,
+    tlsCertPassword: tlsCertPassword,
+    directPayloadHandler: directPayloadHandler,
+    tickHandler: tickDirectHandler,
+    handleStream: trackedStream,
+    onSocketOpened: connectionCounters?.onSocketOpened,
+    // Direct callback mode does not expose real socket lifecycle events.
+    // Keep synthetic connection slots until shutdown so connectionsInfo()
+    // can report idle keep-alive style state between requests.
+    onSocketClosed: null,
+    onRequestStarted: connectionCounters?.onRequestStarted,
+    onRequestCompleted: connectionCounters?.onRequestCompleted,
+  );
 
   if (echo) {
     final scheme = secure ? 'https' : 'http';
@@ -247,7 +189,11 @@ Future<_RunningProxy> _startNativeProxy({
     bool force = false,
     bool preserveDetached = false,
   }) async {
-    if (preserveDetached && detachedSockets.isNotEmpty) {
+    // Detached sockets are application-owned and outlive server
+    // shutdown (including serveNative shutdown signals): close HTTP
+    // admission now and tear down fully once the last one ends via
+    // releaseWhenDetachedClosed.
+    if (detachedSockets.isNotEmpty) {
       httpClosed = true;
       await proxy.closeHttp();
       if (detachedSockets.isEmpty) await stopAll(force: true);
@@ -267,16 +213,6 @@ Future<_RunningProxy> _startNativeProxy({
     } catch (error, stack) {
       stderr.writeln('[server_native] proxy shutdown error: $error\n$stack');
     }
-    try {
-      if (bridgeSubscription != null) {
-        await bridgeSubscription.cancel();
-      }
-    } catch (_) {}
-    try {
-      if (bridgeBinding != null) {
-        await bridgeBinding.dispose();
-      }
-    } catch (_) {}
     if (!done.isCompleted) {
       done.complete();
     }
@@ -330,11 +266,6 @@ Future<_RunningProxy> _startNativeProxy({
     // ignore: discarded_futures
     shutdownSignal.whenComplete(stopAll);
   }
-
-  bridgeSubscription?.onDone(() {
-    // ignore: discarded_futures
-    stopAll();
-  });
 
   return _RunningProxy(
     host: host,

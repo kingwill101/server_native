@@ -147,7 +147,7 @@ HTTP/1.1 and HTTP/2 responses advertise the live HTTP/3 listener with `Alt-Svc`.
 
 - Tested behavior includes HTTP/1 framing and persistence, streaming bodies,
   response headers, shared binding, IPv6, HTTP/1 WebSocket upgrades, detached
-  sockets, slow readers, and listener shutdown in direct and bridge modes.
+  sockets, slow readers, and listener shutdown.
 - `bindSecure` takes `certificatePath` and `keyPath`, rather than the SDK's
   `SecurityContext` argument. The Zig runtime does not currently implement the
   `requestClientCertificate` option; do not use it for client-certificate
@@ -332,11 +332,10 @@ Future<void> main() async {
 }
 ```
 
-`nativeCallback` defaults to `true` for `NativeHttpServer` and `serveNative*`
-`HttpRequest` APIs. Despite the option name, the Zig runtime uses a native event
-queue with Dart API-DL port notifications; Dart drains events through FFI. Set
-`nativeCallback: false` to use the socket/frame bridge. HTTP/1 WebSocket upgrades
-are covered in both modes.
+Requests are delivered through the Zig runtime's native callbacks: HTTP/1.1
+runs on tick reactors that hand exchanges straight to Dart over FFI, and
+HTTP/2/HTTP/3 frames arrive through the native event queue with Dart API-DL
+port notifications. HTTP/1 WebSocket upgrades use the same path.
 
 ## Direct Handler API (`NativeDirectRequest`)
 
@@ -372,27 +371,8 @@ Future<void> main() async {
 }
 ```
 
-`serveNativeDirect` defaults to the socket bridge (`nativeDirect: false`).
-Set `nativeDirect: true` to use the native event queue and bypass that bridge:
-
-```dart
-import 'dart:io';
-import 'dart:typed_data';
-
-import 'package:server_native/server_native.dart';
-
-Future<void> main() async {
-  await serveNativeDirect((request) async {
-    return NativeDirectResponse.bytes(
-      status: HttpStatus.ok,
-      headers: const [
-        MapEntry(HttpHeaders.contentTypeHeader, 'text/plain; charset=utf-8'),
-      ],
-      bodyBytes: Uint8List.fromList('ok'.codeUnits),
-    );
-  }, host: '127.0.0.1', port: 8080, nativeDirect: true);
-}
-```
+Requests reach the handler through the native callback transport described
+above.
 
 ## Graceful Shutdown
 
@@ -499,7 +479,7 @@ dart test test/sdk_http_server_compat_test.dart
 
 The SDK-derived suite covers headers, charset encoding, connection persistence,
 content-length errors, shared binding, and other server semantics. Additional
-wire fixtures and edge cases compare `dart:io`, Zig direct, and Zig bridge:
+wire fixtures and edge cases compare `dart:io` and Zig direct:
 
 ```sh
 dart test test/sdk_http_server_compat_test.dart \
