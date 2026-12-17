@@ -21,13 +21,20 @@ this setup before the first tag-triggered publish.
 ## Release order
 
 1. Update `pubspec.yaml` and the matching `CHANGELOG.md` entry.
-2. For native changes, run the prebuilt workflow for
-   `server-native-prebuilt-v<version>`. For documentation-only updates, retain the
-   existing verified manifest and `zig_prebuilt.yaml` tag. Regenerate package
-   metadata with `dart tool/generate_prebuilt_release.dart`.
-3. Commit its generated checksum manifest after both architecture jobs pass.
-   Verify automatic downloads and execution from an extracted package without
-   Zig, including a `dart build cli` bundle.
+2. For native changes, rebuild the bundled libraries and commit them:
+
+   ```sh
+   dart run native_prebuilt bundle
+   ```
+
+   This compiles `zig/` for linux-x64 and linux-arm64 (cross-compiled
+   with Zig) into `binary/<target>/libserver_native_zig.so`, which ship
+   inside the pub package. For documentation-only updates, retain the
+   existing binaries.
+3. Commit the rebuilt `binary/` artifacts with the change. Verify
+   execution from an extracted package without Zig, including a
+   `dart build cli` bundle (note: `dart compile exe` does not run build
+   hooks and cannot embed the native asset).
 4. Wait for the release PR checks, including Firehose validation, and merge.
 5. Tag the merged release commit and push the tag. For this prerelease:
 
@@ -39,7 +46,7 @@ this setup before the first tag-triggered publish.
 **Pushing the package tag publishes to pub.dev.** Firehose checks that the tag,
 pubspec, and changelog versions agree before running `dart pub publish --force`.
 Its current implementation supports explicit prerelease tags such as
-`server_native-v1.0.0-dev.1`. The prebuilt tag does not trigger package publication.
+`server_native-v1.0.0-dev.1`.
 
-After publication, keep the pinned binary assets immutable. Runtime or binary
-changes require a new package version, binary release, and checksum manifest.
+After publication, keep the bundled binaries immutable. Runtime or binary
+changes require a new package version with rebuilt `binary/` artifacts.

@@ -56,11 +56,12 @@ jobs:
           dart run tool/generate_ffi.dart
           git diff --exit-code -- lib/src/native/proxy_config.g.dart
 
-      - name: Check generated prebuilt release metadata is up to date
+      - name: Check bundled native binaries are present
         working-directory: .
         run: |
-          dart run tool/generate_prebuilt_release.dart
-          git diff --exit-code -- lib/src/generated/prebuilt_release.g.dart
+          test -f binary/linux-x64/libserver_native_zig.so
+          test -f binary/linux-arm64/libserver_native_zig.so
+          file binary/linux-x64/libserver_native_zig.so binary/linux-arm64/libserver_native_zig.so
 
       - name: Validate published package contents
         working-directory: .
