@@ -43,18 +43,19 @@ the signal. Raw arena JSON in [results/](results/).
 
 | Profile | dox | dart-io | fletch | server-native |
 |---|---|---|---|---|
-| baseline | 150,527 | 21,505 | 36,851 | 57,016 |
-| limited-conn | 96,423 | 17,350 | 27,778 | 45,037 |
-| json-comp | 26,828 | — (not subscribed) | 39,646 | 4,608 |
+| baseline | 168,248 | 33,883 | 38,918 | 61,497 |
+| limited-conn | 119,547 | 25,097 | 28,084 | 39,581 |
+| json-comp | 38,152 | — (not subscribed) | 33,985 | 5,568 |
 
-req/s, post tick-reactor refactor + lazy header fields (bridge transport
-removed). server-native CPU/Mem at best run: baseline 382%/106MiB,
-limited-conn 347%/212MiB, json-comp 446%/300MiB. Against the field:
-baseline is ~265% of dart-io (second only to dox), limited-conn ~260% of
-dart-io; json-comp remains the weak profile (~12% of fletch) — per-request
-JSON build + gzip in the Dart handler dominates before transport costs
-matter. Later commits (tick head byte-building, @memmove shifts, feed
-pooling) are not yet reflected in these numbers.
+req/s, post tick-reactor refactor + profile-guided Dart/Zig optimizations
+through the policy-scan commit (bridge transport removed). server-native
+CPU/Mem at best run: baseline 394%/105MiB, limited-conn 300%/136MiB,
+json-comp 471%/248MiB. Against the field: baseline is ~181% of dart-io
+(second only to dox), limited-conn ~158% of dart-io; json-comp remains the
+weak profile (~16% of fletch) — per-request JSON build + gzip in the Dart
+handler dominates before transport costs matter. The ASCII head-decode
+fast path and per-connection head memo landed after this run synced and
+are not yet reflected here.
 
 ## Entry contract
 
