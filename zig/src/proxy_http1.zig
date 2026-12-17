@@ -6,6 +6,13 @@ const http1 = @import("http1.zig").posix;
 pub const max_header_bytes: usize = 64 * 1024;
 pub const max_body_bytes: usize = 32 * 1024 * 1024;
 
+/// Failure-injection points for unit tests (zero cost outside tests).
+const tw = @import("tripwire.zig").module(enum {
+    push_start,
+    push_chunk,
+    push_terminal,
+}, error{ OutOfMemory, RequestQueueClosed, PayloadTooLarge });
+
 pub fn serveConnection(
     allocator: std.mem.Allocator,
     server: anytype,
@@ -122,7 +129,10 @@ pub fn serveConnection(
     const start = try allocator.alloc(u8, start_size);
     defer allocator.free(start);
     _ = try bridge_protocol.encodeRequestStart(head, start);
-    if (!server.bridgeEnabled()) try server.queue.push(@bitCast(request_id), start);
+    if (!server.bridgeEnabled()) {
+        try tw.check(.push_start);
+        try server.pushRequestFrame(request_id, start);
+    }
 
     const body = if (chunked_body)
         try decodeChunkedBody(request_allocator, input.items[header_end.?..body_end])
@@ -135,11 +145,13 @@ pub fn serveConnection(
         const chunk = try allocator.alloc(u8, 6 + body.len);
         defer allocator.free(chunk);
         _ = try bridge_protocol.encodeChunk(.request_chunk, body, chunk);
-        try server.queue.push(@bitCast(request_id), chunk);
+        try tw.check(.push_chunk);
+        try server.pushRequestFrame(request_id, chunk);
     }
     var terminal: [2]u8 = undefined;
     _ = try bridge_protocol.encodeTerminal(.request_end, &terminal);
-    try server.queue.push(@bitCast(request_id), &terminal);
+    try tw.check(.push_terminal);
+    try server.pushRequestFrame(request_id, &terminal);
 
     var response = bridge_io.Response{};
     defer response.deinit(allocator);
@@ -156,7 +168,7 @@ pub fn serveConnection(
         defer allocator.free(frame);
         if (frame.len == 3 and frame[0] == 1 and frame[1] == 15) {
             try server.detachConnection(connection.fd);
-            try server.queue.push(@bitCast(request_id), &.{ 1, 16 });
+            try server.pushRequestFrame(request_id, &.{ 1, 16 });
             if (frame[2] == 1) {
                 try runDirectTunnel(allocator, server, request_id, connection);
                 return false;
@@ -361,13 +373,13 @@ fn runDirectTunnel(allocator: std.mem.Allocator, server: anytype, request_id: u6
             input_closed = true;
             var end: [2]u8 = undefined;
             _ = try bridge_protocol.encodeTerminal(.tunnel_close, &end);
-            try server.queue.push(@bitCast(request_id), &end);
+            try server.pushRequestFrame(request_id, &end);
             continue;
         }
         const payload = try allocator.alloc(u8, 6 + count);
         defer allocator.free(payload);
         _ = try bridge_protocol.encodeChunk(.tunnel_chunk, buffer[0..count], payload);
-        try server.queue.push(@bitCast(request_id), payload);
+        try server.pushRequestFrame(request_id, payload);
     }
 }
 

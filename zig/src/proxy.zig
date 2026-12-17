@@ -23,6 +23,19 @@ const PendingResponse = struct {
 };
 
 pub const ProxyServer = struct {
+    /// Bounded admission for in-flight requests. Sized for large
+    /// held-connection workloads (the async profile alone holds 32k
+    /// connections upstream); memory stays bounded by the response byte
+    /// budget and the process file-descriptor limit.
+    pub const max_pending_requests: usize = 65536;
+    pub const max_pending_frames: usize = 65536;
+
+    /// Failure-injection points for unit tests (zero cost outside tests).
+    const tw = @import("tripwire.zig").module(enum {
+        push_response_alloc,
+        wake_init,
+    }, error{ OutOfMemory, WakeSignalFailed });
+
     allocator: std.mem.Allocator,
     queue: *event_queue.Queue,
     stopped: std.atomic.Value(bool) = .init(false),
@@ -65,7 +78,19 @@ pub const ProxyServer = struct {
         _ = post(port, 1);
     }
 
+    /// Raises the soft NOFILE limit to the hard limit. Each connection
+    /// costs several fds (client socket plus a wake socketpair per
+    /// in-flight request), so the common soft limit of 1024 would fail
+    /// requests with WakeSignalFailed/EMFILE at a few hundred concurrent
+    /// connections. Raising soft->hard needs no privilege.
+    fn raiseFileLimit() void {
+        const current = std.posix.getrlimit(.NOFILE) catch return;
+        if (current.cur >= current.max) return;
+        std.posix.setrlimit(.NOFILE, .{ .cur = current.max, .max = current.max }) catch {};
+    }
+
     pub fn create(config: *const c.ServerNativeProxyConfig, out_port: *u16) ?*ProxyServer {
+        raiseFileLimit();
         const allocator = std.heap.c_allocator;
         if (config.host == null) return null;
         const host = std.mem.span(config.host);
@@ -197,6 +222,10 @@ pub const ProxyServer = struct {
 
     pub fn stop(self: *ProxyServer) void {
         if (self.stopped.swap(true, .acq_rel)) return;
+        // Wake producers blocked in pushWait so they can observe `stopped`
+        // and release their connections before the drain below deinit()s
+        // the queue.
+        self.queue.wakeProducers();
         self.listener.close();
         self.connections_mutex.lock();
         for (self.connections.items) |fd| http1.shutdownBoth(fd);
@@ -312,6 +341,9 @@ pub const ProxyServer = struct {
         while (!self.stopped.load(.acquire)) {
             owned_connection.response_started = false;
             const keep_alive = proxy_http1.serveConnection(self.allocator, self, &owned_connection, &input) catch |err| {
+                if (std.c.getenv("SERVER_NATIVE_DEBUG") != null) {
+                    std.debug.print("serveConnection error: {s}\n", .{@errorName(err)});
+                }
                 if (self.stopped.load(.acquire) or owned_connection.response_started or err == error.InvalidRequest) break;
                 if (err == error.InvalidRequestTarget or err == error.InvalidTransferEncoding) {
                     http1.sendAllConnection(&owned_connection, "HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n") catch {};
@@ -328,9 +360,21 @@ pub const ProxyServer = struct {
     pub fn registerRequest(self: *ProxyServer, request_id: u64) bool {
         self.pending_mutex.lock();
         defer self.pending_mutex.unlock();
-        if (self.pending.count() >= 4096 or self.pending.contains(request_id)) return false;
+        if (self.pending.count() >= max_pending_requests or self.pending.contains(request_id)) return false;
         self.pending.put(request_id, .{}) catch return false;
         return true;
+    }
+
+    /// Pushes a request frame to Dart with backpressure: when the bounded
+    /// queue is full the calling worker waits and retries instead of
+    /// failing the request. Workers are thread-per-connection, so blocking
+    /// here is safe; it mirrors the HTTP/3 path, which refunds credit and
+    /// retries on its next turn instead of erroring.
+    pub fn pushRequestFrame(self: *ProxyServer, request_id: u64, payload: []const u8) !void {
+        self.queue.pushWait(@bitCast(request_id), payload, &self.stopped) catch |err| {
+            if (err == error.QueueFull) return error.RequestQueueClosed;
+            return err;
+        };
     }
 
     pub const PushResult = enum(u8) { closed = 0, accepted = 1, full = 2 };
@@ -350,12 +394,17 @@ pub const ProxyServer = struct {
         // an otherwise empty stream queue, within the server-wide byte budget.
         if (length > self.response_limit - self.pending_bytes or
             (response.bytes != 0 and length > self.stream_response_limit -| response.bytes) or
-            response.frames.items.len >= 256 or self.pending_frames >= 4096)
+            response.frames.items.len >= 256 or self.pending_frames >= max_pending_frames)
         {
             self.response_waiters = true;
             return .full;
         }
+        tw.check(.push_response_alloc) catch return .closed;
         const copy = self.allocator.dupe(u8, payload[0..length]) catch return .closed;
+        // Signal only on the empty->nonempty transition: the worker drains
+        // every queued frame per wakeup (and also polls on a timeout), so
+        // per-frame signaling is redundant socketpair syscalls.
+        const was_empty = response.frames.items.len == 0;
         response.frames.append(self.allocator, copy) catch {
             self.allocator.free(copy);
             return .closed;
@@ -363,7 +412,9 @@ pub const ProxyServer = struct {
         response.bytes += length;
         self.pending_bytes += length;
         self.pending_frames += 1;
-        if (response.wake) |*wake| wake.signal();
+        if (was_empty) {
+            if (response.wake) |*wake| wake.signal();
+        }
         return .accepted;
     }
 
@@ -371,7 +422,10 @@ pub const ProxyServer = struct {
         self.pending_mutex.lock();
         defer self.pending_mutex.unlock();
         const response = self.pending.getPtr(request_id) orelse return error.RequestClosed;
-        if (response.wake == null) response.wake = try http1.WakeSignal.init();
+        if (response.wake == null) {
+            try tw.check(.wake_init);
+            response.wake = try http1.WakeSignal.init();
+        }
         return response.wake.?.reader;
     }
 
@@ -549,6 +603,94 @@ test "empty response frames are bounded by slot count" {
     try std.testing.expectEqual(@as(usize, 0), server.pending_frames);
 }
 
+test "pushRequestFrame waits for queue space instead of failing the request" {
+    var config = std.mem.zeroes(c.ServerNativeProxyConfig);
+    config.host = "127.0.0.1";
+    var port: u16 = 0;
+    const server = ProxyServer.create(&config, &port) orelse return error.OutOfMemory;
+    defer server.stop();
+
+    // Fill the bounded request queue to capacity.
+    for (0..event_queue.max_queue_slots) |i| {
+        try server.queue.push(@intCast(i), "x");
+    }
+    try std.testing.expectError(error.QueueFull, server.queue.push(999, "x"));
+
+    const PushState = struct {
+        server: *ProxyServer,
+        finished: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+        fn run(self: *@This()) void {
+            self.server.pushRequestFrame(7, "blocked") catch return;
+            self.finished.store(true, .release);
+        }
+    };
+    const done = try std.testing.allocator.create(PushState);
+    done.* = .{ .server = server };
+    defer std.testing.allocator.destroy(done);
+    const thread = try std.Thread.spawn(.{}, PushState.run, .{done});
+
+    // The push must still be waiting while the queue stays full.
+    var ts = std.posix.timespec{ .sec = 0, .nsec = 50 * std.time.ns_per_ms };
+    _ = std.c.nanosleep(&ts, null);
+    try std.testing.expect(!done.finished.load(.acquire));
+
+    const first = server.queue.pop().?;
+    server.queue.release(first);
+    thread.join();
+    try std.testing.expect(done.finished.load(.acquire));
+
+    // The formerly blocked payload is now queued.
+    var found = false;
+    while (server.queue.pop()) |event| {
+        defer server.queue.release(event);
+        if (std.mem.eql(u8, event.payload, "blocked")) found = true;
+    }
+    try std.testing.expect(found);
+}
+
+test "tripwire: push response alloc failure rejects without queueing" {
+    var config = std.mem.zeroes(c.ServerNativeProxyConfig);
+    config.host = "127.0.0.1";
+    var port: u16 = 0;
+    const server = ProxyServer.create(&config, &port) orelse return error.OutOfMemory;
+    defer server.stop();
+    try std.testing.expect(server.registerRequest(3));
+    defer server.discardRequest(3);
+
+    ProxyServer.tw.errorAlways(.push_response_alloc, error.OutOfMemory);
+    try std.testing.expect(!server.pushResponse(3, "frame", 5));
+    try ProxyServer.tw.end(.reset);
+
+    // Nothing was queued, accounting is untouched, and the path works
+    // again once the tripwire is reset.
+    try std.testing.expectEqual(@as(usize, 0), server.pending_bytes);
+    try std.testing.expectEqual(@as(usize, 0), server.pending_frames);
+    try std.testing.expect(server.pushResponse(3, "frame", 5));
+    const frame = server.takeResponse(3).?;
+    defer server.allocator.free(frame);
+    try std.testing.expectEqualStrings("frame", frame);
+}
+
+test "tripwire: wake init failure leaves request retryable" {
+    var config = std.mem.zeroes(c.ServerNativeProxyConfig);
+    config.host = "127.0.0.1";
+    var port: u16 = 0;
+    const server = ProxyServer.create(&config, &port) orelse return error.OutOfMemory;
+    defer server.stop();
+    try std.testing.expect(server.registerRequest(4));
+    defer server.discardRequest(4);
+
+    ProxyServer.tw.errorAlways(.wake_init, error.WakeSignalFailed);
+    try std.testing.expectError(
+        error.WakeSignalFailed,
+        server.enableResponseWake(4),
+    );
+    try ProxyServer.tw.end(.reset);
+
+    const fd = try server.enableResponseWake(4);
+    try std.testing.expect(fd >= 0);
+}
+
 test "upload credit follows consumption and survives queue reservation rollback" {
     var config = std.mem.zeroes(c.ServerNativeProxyConfig);
     config.host = "127.0.0.1";
@@ -598,13 +740,13 @@ test "proxy request admission limit recovers after cancellation and preserves pe
     var port: u16 = 0;
     const server = ProxyServer.create(&config, &port) orelse return error.StartFailed;
     defer server.stop();
-    for (0..4096) |id| try std.testing.expect(server.registerRequest(id));
-    try std.testing.expect(!server.registerRequest(4096));
+    for (0..ProxyServer.max_pending_requests) |id| try std.testing.expect(server.registerRequest(@intCast(id)));
+    try std.testing.expect(!server.registerRequest(ProxyServer.max_pending_requests));
     try std.testing.expect(server.pushResponse(1, "peer", 4));
     server.discardRequest(0);
     server.discardRequest(0);
-    try std.testing.expect(server.registerRequest(4096));
-    try std.testing.expect(!server.registerRequest(4097));
+    try std.testing.expect(server.registerRequest(ProxyServer.max_pending_requests));
+    try std.testing.expect(!server.registerRequest(ProxyServer.max_pending_requests + 1));
     const frame = server.takeResponse(1).?;
     defer server.allocator.free(frame);
     try std.testing.expectEqualStrings("peer", frame);
