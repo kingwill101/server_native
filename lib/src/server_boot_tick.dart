@@ -72,26 +72,19 @@ void _startTickDrain(
             feeds[requestId] = feed;
             streamedBody = feed.controller.stream;
           }
-          final exchangeFeed = feed;
           onSocketOpened?.call();
           onRequestStarted?.call();
           unawaited(
-            Future<void>.sync(
-                  () => onExchange(viewPtr, streamedBody, feed: exchangeFeed),
-                )
-                .whenComplete(() {
-                  onRequestCompleted?.call();
-                  onSocketClosed?.call();
-                  if (exchangeFeed != null) {
-                    feeds.remove(requestId);
-                    exchangeFeed.finish();
-                  }
-                })
-                .catchError((Object error, StackTrace stack) {
-                  stderr.writeln(
-                    '[server_native] tick exchange failed: $error\n$stack',
-                  );
-                }),
+            _runTickExchange(
+              onExchange,
+              viewPtr,
+              streamedBody,
+              feed,
+              feeds,
+              requestId,
+              onRequestCompleted,
+              onSocketClosed,
+            ),
           );
           if (feed != null) _pullTickBody(proxy, viewPtr, feed);
         }
@@ -113,6 +106,33 @@ void _startTickDrain(
 
   proxy.tickWakeupHandler = () => unawaited(drain());
   unawaited(drain());
+}
+
+/// Runs one dispatched exchange to completion, then settles counters
+/// and the body feed. One async frame instead of a
+/// sync/whenComplete/catchError chain per exchange.
+Future<void> _runTickExchange(
+  _TickExchangeHandler onExchange,
+  ffi.Pointer<TickExchangeView> viewPtr,
+  Stream<Uint8List>? streamedBody,
+  _TickBodyFeed? feed,
+  Map<int, _TickBodyFeed> feeds,
+  int requestId,
+  void Function()? onRequestCompleted,
+  void Function()? onSocketClosed,
+) async {
+  try {
+    await onExchange(viewPtr, streamedBody, feed: feed);
+  } catch (error, stack) {
+    stderr.writeln('[server_native] tick exchange failed: $error\n$stack');
+  } finally {
+    onRequestCompleted?.call();
+    onSocketClosed?.call();
+    if (feed != null) {
+      feeds.remove(requestId);
+      feed.finish();
+    }
+  }
 }
 
 /// Runs one tick exchange through [handler] and responds once with the
