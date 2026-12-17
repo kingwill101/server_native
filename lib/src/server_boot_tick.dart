@@ -554,9 +554,22 @@ String _tickReasonPhrase(int status) => switch (status) {
 /// comes first; the native side discards any unread remainder.
 final class _TickBodyFeed {
   _TickBodyFeed({this.detachCapable = false}) {
-    _outPtr = calloc<ffi.Pointer<ffi.Uint8>>();
-    _outLen = calloc<ffi.UintPtr>();
+    final pooled = _scratchPool.isEmpty ? null : _scratchPool.removeLast();
+    if (pooled != null) {
+      _outPtr = pooled.$1;
+      _outLen = pooled.$2;
+    } else {
+      _outPtr = calloc<ffi.Pointer<ffi.Uint8>>();
+      _outLen = calloc<ffi.UintPtr>();
+    }
   }
+
+  // Reusable readChunk out-param pairs, returned at finish() instead of
+  // freed: exchanges create them per request on the hot path.
+  static final List<
+    (ffi.Pointer<ffi.Pointer<ffi.Uint8>>, ffi.Pointer<ffi.UintPtr>)
+  >
+  _scratchPool = [];
 
   /// A detach-capable feed survives request-body end (the native
   /// `end` result): the exchange may detach later and keep pulling
@@ -590,9 +603,13 @@ final class _TickBodyFeed {
       if (error != null) controller.addError(error);
       unawaited(controller.close());
     }
-    calloc
-      ..free(_outPtr)
-      ..free(_outLen);
+    if (_scratchPool.length < 128) {
+      _scratchPool.add((_outPtr, _outLen));
+    } else {
+      calloc
+        ..free(_outPtr)
+        ..free(_outLen);
+    }
   }
 }
 

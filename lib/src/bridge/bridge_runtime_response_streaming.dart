@@ -265,7 +265,25 @@ final class BridgeStreamingHttpResponse implements HttpResponse {
     );
   }
 
+  bool _writeIdle = true;
+
   void _enqueueWrite(Future<void> Function() action) {
+    // Fast path: when no write is in flight, invoke the action now
+    // instead of paying a microtask hop through .then on an already
+    // completed future. The action still runs synchronously only
+    // until its first await; ordering is preserved because idle is
+    // cleared until that action's future completes.
+    if (_writeIdle) {
+      _writeIdle = false;
+      _pendingWrite = action().whenComplete(() => _writeIdle = true).catchError(
+        (error, stack) {
+          if (!_done.isCompleted) {
+            _done.completeError(error, stack);
+          }
+        },
+      );
+      return;
+    }
     _pendingWrite = _pendingWrite.then((_) => action()).catchError((
       error,
       stack,
