@@ -43,19 +43,25 @@ the signal. Raw arena JSON in [results/](results/).
 
 | Profile | dox | dart-io | fletch | server-native |
 |---|---|---|---|---|
-| baseline | 107,478 | 29,883 | 31,450 | 55,167 |
-| limited-conn | 71,254 | 20,609 | 26,185 | 44,763 |
-| json-comp | 23,983 | — (not subscribed) | 33,985 | 42,013 |
+| baseline | 159,881 | 29,883 | 31,450 | 148,179 |
+| limited-conn | 99,286 | 20,609 | 26,185 | 95,249 |
+| json-comp | 22,678 | — (not subscribed) | 33,985 | 70,045 |
 
-req/s, after lazy-start tick buffering, index-based tick views, and
-arena-entry caching (hoisted ContentTypes, cached path, per-key JSON +
-gzip payload cache). server-native CPU/Mem: baseline 320%/105MiB,
-limited-conn 312%/137MiB, json-comp 277%/123MiB. Against the field:
-baseline is ~185% of dart-io (second only to dox), limited-conn ~217% of
-dart-io; json-comp now leads the field. This rig ran slower overall than
-the previous run (dox baseline −36%), so within-run ratios are the
-signal. fletch's json-comp figure is carried from the previous run (its
-file did not refresh this run).
+req/s. server-native and dox columns are from the latest same-run
+comparison (direct-API entry); dart-io/fletch columns are from the
+previous full run. Same-run ratios vs dox: baseline ~93%,
+limited-conn ~96%, json-comp ~309%. server-native CPU/Mem at that run:
+baseline 244%/105MiB, limited-conn 251%/137MiB, json-comp 159%/123MiB.
+
+The server-native entry now uses the direct handler API
+(`serveNativeDirect`, synchronous for inline bodies), matching how
+the dox/fletch arena entries use their native APIs. The dart:io-shaped
+HttpServer entry is preserved as
+`frameworks/server-native/benchmark_http_server_compat.dart`; with that
+entry the same-run baseline ratio vs dox was ~34–51% across runs (the
+stream/future plumbing of the `HttpServer` API dominates there).
+Absolute numbers move substantially between runs on this rig (dox
+baseline has ranged 107k–192k); within-run ratios are the signal.
 
 ## Entry contract
 
