@@ -699,12 +699,13 @@ final class _TickBodyFeed {
   /// `end` result): the exchange may detach later and keep pulling
   /// tunnel bytes through the same feed until tunnel EOF (`-3`) or
   /// exchange completion finishes it. Body-end consumers learn via
-  /// [bodyEnd] instead of stream close.
+  /// [onBodyEndSync] instead of stream close.
   final bool detachCapable;
 
-  /// Completes when the request body is fully pulled (or the feed
-  /// finishes, whichever comes first).
-  final Completer<void> bodyEnd = Completer<void>();
+  /// Invoked synchronously, once, when the request body is fully
+  /// pulled (or the feed finishes, whichever comes first).
+  void Function()? onBodyEndSync;
+  bool _bodyEndDone = false;
 
   final StreamController<Uint8List> controller = StreamController<Uint8List>(
     sync: true,
@@ -716,7 +717,9 @@ final class _TickBodyFeed {
   bool get isDone => _disposed || controller.isClosed;
 
   void completeBodyEnd() {
-    if (!bodyEnd.isCompleted) bodyEnd.complete();
+    if (_bodyEndDone) return;
+    _bodyEndDone = true;
+    onBodyEndSync?.call();
   }
 
   void finish([Object? error]) {
@@ -891,14 +894,15 @@ Future<void> _handleTickHttpExchange(
   // unless the exchange already detached (then the tap above routes
   // tunnel bytes and feed-close drives EOF).
   if (feed != null) {
-    unawaited(
-      feed.bodyEnd.future.then((_) {
-        if (state.detachedSocket == null && !state.requestEnded) {
-          state.requestEnded = true;
-          if (!requestBody.isClosed) unawaited(requestBody.close());
-        }
-      }),
-    );
+    // Synchronous mirror: closes the request body the moment the
+    // pull hits body end, without a future hop before the handler's
+    // body future completes.
+    feed.onBodyEndSync = () {
+      if (state.detachedSocket == null && !state.requestEnded) {
+        state.requestEnded = true;
+        if (!requestBody.isClosed) unawaited(requestBody.close());
+      }
+    };
   }
 
   try {

@@ -166,7 +166,12 @@ final class BridgeHttpResponse implements HttpResponse {
       _encoding = encoding;
       _encodingSet = true;
     }
-    add(_encoding.encode(object?.toString() ?? ''));
+    final text = object?.toString() ?? '';
+    add(
+      identical(_encoding, utf8)
+          ? _encodeAsciiOrUtf8(text)
+          : _encoding.encode(text),
+    );
   }
 
   @override

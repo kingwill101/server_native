@@ -1,6 +1,18 @@
 part of 'bridge_runtime.dart';
 
 /// Streaming `HttpResponse` adapter for chunked bridge responses.
+/// UTF-8 encodes [text], fast-pathing pure-ASCII strings (the
+/// overwhelmingly common handler write) without encoder machinery.
+Uint8List _encodeAsciiOrUtf8(String text) {
+  final bytes = Uint8List(text.length);
+  for (var i = 0; i < text.length; i++) {
+    final code = text.codeUnitAt(i);
+    if (code > 0x7f) return utf8.encode(text);
+    bytes[i] = code;
+  }
+  return bytes;
+}
+
 final class BridgeStreamingHttpResponse implements HttpResponse {
   BridgeStreamingHttpResponse({
     required this.onStart,
@@ -210,7 +222,12 @@ final class BridgeStreamingHttpResponse implements HttpResponse {
       _encoding = encoding;
       _encodingSet = true;
     }
-    add(_encoding.encode(object?.toString() ?? ''));
+    final text = object?.toString() ?? '';
+    add(
+      identical(_encoding, utf8)
+          ? _encodeAsciiOrUtf8(text)
+          : _encoding.encode(text),
+    );
   }
 
   @override
