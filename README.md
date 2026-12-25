@@ -10,7 +10,7 @@
 `server_native` provides a Zig-backed HTTP server runtime for Dart with a
 `dart:io`-like programming model.
 `NativeHttpServer` implements `HttpServer`, allowing existing `HttpRequest` and
-`HttpResponse` handlers to run on the native transport. Version **1.0.0-dev.1** is
+`HttpResponse` handlers to run on the native transport. Version **1.0.0-dev.2** is
 a prerelease; compatibility is tested against `dart:io`, but is not complete.
 
 ## Native Runtime Status
@@ -24,11 +24,12 @@ Zig serves HTTP/1.1 with TLS, HTTP/2, and HTTP/3 through the existing Dart API.
 HTTP/2 uses nghttp2; HTTP/3 uses ngtcp2 and nghttp3; TLS uses BoringSSL.
 See [compatibility and limits](#compatibility-and-limits) before migrating.
 
-Linux artifacts are configured in `zig_prebuilt.yaml`. Release packages use a
-checksum-pinned manifest to download matching Linux x64/ARM64 libraries. Prebuilts
-require glibc 2.28 or later. Source builds require Zig 0.16 on PATH; Cargo is not
-required. Dart **3.13 or later** is required. macOS, Windows, mobile platforms,
-and Linux musl distributions are outside the supported prebuilt targets.
+Linux libraries ship inside the package: `binary/linux-x64/` and
+`binary/linux-arm64/` (see `native_prebuilt.yaml`), resolved by the build
+hook with no download. Bundled libraries require glibc 2.28 or later. Source
+builds require Zig 0.16 on PATH; Cargo is not required. Dart **3.13 or later**
+is required. macOS, Windows, mobile platforms, and Linux musl distributions
+are outside the supported targets.
 
 ## Table Of Contents
 
@@ -61,7 +62,7 @@ Release maintainers: see [publishing with Firehose](doc/publishing.md).
 
 ```yaml
 dependencies:
-  server_native: ^1.0.0-dev.1
+  server_native: ^1.0.0-dev.2
 ```
 
 For an AOT deployment, build a CLI bundle so Dart includes the native library:
@@ -146,7 +147,7 @@ HTTP/1.1 and HTTP/2 responses advertise the live HTTP/3 listener with `Alt-Svc`.
 
 - Tested behavior includes HTTP/1 framing and persistence, streaming bodies,
   response headers, shared binding, IPv6, HTTP/1 WebSocket upgrades, detached
-  sockets, slow readers, and listener shutdown in direct and bridge modes.
+  sockets, slow readers, and listener shutdown.
 - `bindSecure` takes `certificatePath` and `keyPath`, rather than the SDK's
   `SecurityContext` argument. The Zig runtime does not currently implement the
   `requestClientCertificate` option; do not use it for client-certificate
@@ -163,9 +164,9 @@ HTTP/1.1 and HTTP/2 responses advertise the live HTTP/3 listener with `Alt-Svc`.
 - [Compatibility findings](test/HTTP_SERVER_PARITY.md) record historical scoped
   runs. They are not a certification of every SDK behavior or platform.
 
-The Linux x64 and ARM64 release libraries passed native and Dart integration
-checks on their respective architectures. Automatic prebuilt installation and
-AOT bundle execution were also verified on Linux x64 for `1.0.0-dev`.
+The bundled Linux x64 and ARM64 libraries passed native and Dart integration
+checks on their respective architectures. Bundled-library execution and
+AOT bundle execution (`dart build cli`) were also verified on Linux x64.
 
 ## Address Semantics
 
@@ -331,11 +332,10 @@ Future<void> main() async {
 }
 ```
 
-`nativeCallback` defaults to `true` for `NativeHttpServer` and `serveNative*`
-`HttpRequest` APIs. Despite the option name, the Zig runtime uses a native event
-queue with Dart API-DL port notifications; Dart drains events through FFI. Set
-`nativeCallback: false` to use the socket/frame bridge. HTTP/1 WebSocket upgrades
-are covered in both modes.
+Requests are delivered through the Zig runtime's native callbacks: HTTP/1.1
+runs on tick reactors that hand exchanges straight to Dart over FFI, and
+HTTP/2/HTTP/3 frames arrive through the native event queue with Dart API-DL
+port notifications. HTTP/1 WebSocket upgrades use the same path.
 
 ## Direct Handler API (`NativeDirectRequest`)
 
@@ -371,27 +371,8 @@ Future<void> main() async {
 }
 ```
 
-`serveNativeDirect` defaults to the socket bridge (`nativeDirect: false`).
-Set `nativeDirect: true` to use the native event queue and bypass that bridge:
-
-```dart
-import 'dart:io';
-import 'dart:typed_data';
-
-import 'package:server_native/server_native.dart';
-
-Future<void> main() async {
-  await serveNativeDirect((request) async {
-    return NativeDirectResponse.bytes(
-      status: HttpStatus.ok,
-      headers: const [
-        MapEntry(HttpHeaders.contentTypeHeader, 'text/plain; charset=utf-8'),
-      ],
-      bodyBytes: Uint8List.fromList('ok'.codeUnits),
-    );
-  }, host: '127.0.0.1', port: 8080, nativeDirect: true);
-}
-```
+Requests reach the handler through the native callback transport described
+above.
 
 ## Graceful Shutdown
 
@@ -498,7 +479,7 @@ dart test test/sdk_http_server_compat_test.dart
 
 The SDK-derived suite covers headers, charset encoding, connection persistence,
 content-length errors, shared binding, and other server semantics. Additional
-wire fixtures and edge cases compare `dart:io`, Zig direct, and Zig bridge:
+wire fixtures and edge cases compare `dart:io` and Zig direct:
 
 ```sh
 dart test test/sdk_http_server_compat_test.dart \
@@ -527,21 +508,19 @@ requires Cargo or cbindgen.
 
 ## Prebuilt Native Artifacts
 
-`.github/workflows/server_native_prebuilt.yml` builds and tests Linux x64 and
-ARM64 artifacts on their native architectures. Archives are named
-`server_native-zig-<platform>.tar.gz`, with `server-native-prebuilt-v*` release tags.
-The release workflow generates archive and library checksums from the tested
-binaries. Commit that generated manifest as described in the
-[release guide](doc/publishing.md); published packages pin a specific binary
-release rather than downloading an arbitrary latest build.
+The Linux x64 and ARM64 Zig libraries ship inside the package under
+`binary/<target>/libserver_native_zig.so`, built with
+[`native_prebuilt`](https://pub.dev/packages/native_prebuilt) 0.6 bundled
+mode (see `native_prebuilt.yaml`). The build hook resolves the bundled
+library for the target platform — no download at install time — and falls
+back to compiling `zig/` from source when no bundle is present (source
+checkouts). Rebuild the bundles after native changes with
+`dart run native_prebuilt bundle` and commit the artifacts; see the
+[release guide](doc/publishing.md).
 
-The build hook prefers verified release/cache artifacts for published packages
-and falls back to Zig source compilation. Workspace checkouts build current
-sources. The optional `dart run server_native:setup` utility downloads Zig
-archives for Linux x64 or ARM64 into
-`.prebuilt/<platform>/` after checksum and architecture verification. Setup uses
-only the package-pinned release; arbitrary tags and `--tag latest` are not
-supported. Git checkouts build source unless `hooks.user_defines.server_native.prebuilt_path` explicitly selects a library for testing.
+AOT executables use `dart build cli`, which runs build hooks and bundles
+the native library next to the executable. (`dart compile exe` does not
+run build hooks.)
 
 ## Troubleshooting
 

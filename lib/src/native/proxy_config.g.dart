@@ -10,16 +10,6 @@ final class ServerNativeProxyConfig extends ffi.Struct {
   @ffi.Uint16()
   external int port;
 
-  external ffi.Pointer<ffi.Char> backend_host;
-
-  @ffi.Uint16()
-  external int backend_port;
-
-  @ffi.Uint8()
-  external int backend_kind;
-
-  external ffi.Pointer<ffi.Char> backend_path;
-
   @ffi.Uint32()
   external int backlog;
 

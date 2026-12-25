@@ -13,8 +13,7 @@ import 'package:test/test.dart';
 
 enum _Backend {
   dartIo('dart:io'),
-  native('server_native direct'),
-  bridge('server_native bridge');
+  native('server_native direct');
 
   const _Backend(this.label);
   final String label;
@@ -38,7 +37,6 @@ Future<HttpServer> _bindServer(
         shared: shared,
       );
     case _Backend.native:
-    case _Backend.bridge:
       return NativeHttpServer.bind(
         address,
         port,
@@ -46,7 +44,6 @@ Future<HttpServer> _bindServer(
         v6Only: v6Only,
         shared: shared,
         http3: false,
-        nativeCallback: backend == _Backend.native,
       );
   }
 }

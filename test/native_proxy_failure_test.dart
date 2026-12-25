@@ -1,57 +1,10 @@
 // ignore_for_file: implementation_imports
 
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
-import 'package:server_native/src/bridge/bridge_runtime.dart';
 import 'package:server_native/src/native/server_native_transport.dart';
 import 'package:test/test.dart';
-
-final class _ProxyHarness {
-  _ProxyHarness({
-    required this.proxy,
-    required this.bridgeServer,
-    required this.bridgeSubscription,
-    required this.baseUri,
-  });
-
-  final NativeProxyServer proxy;
-  final ServerSocket bridgeServer;
-  final StreamSubscription<Socket> bridgeSubscription;
-  final Uri baseUri;
-
-  Future<void> close() async {
-    proxy.close();
-    await bridgeSubscription.cancel();
-    await bridgeServer.close();
-  }
-}
-
-Future<_ProxyHarness> _startProxyHarness(
-  Future<void> Function(Socket socket) onSocket,
-) async {
-  final bridge = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-  final subscription = bridge.listen((socket) {
-    // ignore: discarded_futures
-    onSocket(socket);
-  });
-
-  final proxy = NativeProxyServer.start(
-    host: InternetAddress.loopbackIPv4.address,
-    port: 0,
-    backendHost: InternetAddress.loopbackIPv4.address,
-    backendPort: bridge.port,
-  );
-
-  return _ProxyHarness(
-    proxy: proxy,
-    bridgeServer: bridge,
-    bridgeSubscription: subscription,
-    baseUri: Uri.parse('http://127.0.0.1:${proxy.port}'),
-  );
-}
 
 Future<(int status, String body)> _requestText(Uri uri) async {
   final client = HttpClient();
@@ -65,66 +18,11 @@ Future<(int status, String body)> _requestText(Uri uri) async {
   }
 }
 
-Future<void> _writeFramedPayload(Socket socket, List<int> payload) async {
-  final header = Uint8List(4)
-    ..[0] = (payload.length >> 24) & 0xff
-    ..[1] = (payload.length >> 16) & 0xff
-    ..[2] = (payload.length >> 8) & 0xff
-    ..[3] = payload.length & 0xff;
-  socket
-    ..add(header)
-    ..add(payload);
-  await socket.flush();
-}
-
-Future<void> _writeFramedPayloads(
-  Socket socket,
-  Iterable<List<int>> payloads,
-) async {
-  for (final payload in payloads) {
-    final header = Uint8List(4)
-      ..[0] = (payload.length >> 24) & 0xff
-      ..[1] = (payload.length >> 16) & 0xff
-      ..[2] = (payload.length >> 8) & 0xff
-      ..[3] = payload.length & 0xff;
-    socket
-      ..add(header)
-      ..add(payload);
-  }
-  await socket.flush();
-}
-
-Uint8List _encodedResponsePayload({required int status, List<int>? bodyBytes}) {
-  return BridgeResponseFrame(
-    status: status,
-    headers: const <MapEntry<String, String>>[],
-    bodyBytes: Uint8List.fromList(bodyBytes ?? const <int>[]),
-  ).encodePayload();
-}
-
-List<Uint8List> _encodedChunkedResponsePayloads({
-  required int status,
-  List<int>? bodyBytes,
-}) {
-  return <Uint8List>[
-    BridgeResponseFrame(
-      status: status,
-      headers: const <MapEntry<String, String>>[],
-      bodyBytes: Uint8List(0),
-    ).encodeStartPayload(),
-    if (bodyBytes != null && bodyBytes.isNotEmpty)
-      BridgeResponseFrame.encodeChunkPayload(bodyBytes),
-    BridgeResponseFrame.encodeEndPayload(),
-  ];
-}
-
 void main() {
   test('serves static response in native direct benchmark mode', () async {
     final proxy = NativeProxyServer.start(
       host: InternetAddress.loopbackIPv4.address,
       port: 0,
-      backendHost: InternetAddress.loopbackIPv4.address,
-      backendPort: 9,
       benchmarkMode: benchmarkModeStaticNativeDirect,
     );
     addTearDown(proxy.close);
@@ -144,8 +42,6 @@ void main() {
       final proxy = NativeProxyServer.start(
         host: InternetAddress.loopbackIPv4.address,
         port: 0,
-        backendHost: InternetAddress.loopbackIPv4.address,
-        backendPort: 9,
         benchmarkMode: benchmarkModeStaticServerNativeDirectShape,
       );
       addTearDown(proxy.close);
@@ -159,156 +55,4 @@ void main() {
       });
     },
   );
-
-  test('returns 502 when bridge closes without response', () async {
-    final harness = await _startProxyHarness((socket) async {
-      socket.destroy();
-    });
-    addTearDown(() async => harness.close());
-
-    final (status, body) = await _requestText(
-      harness.baseUri.replace(path: '/'),
-    );
-    expect(status, HttpStatus.badGateway);
-    expect(body, contains('bridge call failed'));
-  });
-
-  test('returns 502 when bridge responds with invalid frame payload', () async {
-    final harness = await _startProxyHarness((socket) async {
-      await _writeFramedPayload(socket, const <int>[1, 2, 3]);
-      socket.destroy();
-    });
-    addTearDown(() async => harness.close());
-
-    final (status, body) = await _requestText(
-      harness.baseUri.replace(path: '/'),
-    );
-    expect(status, HttpStatus.badGateway);
-    expect(body, contains('decode response failed'));
-  });
-
-  test('returns 502 when bridge responds with wrong frame type', () async {
-    final harness = await _startProxyHarness((socket) async {
-      final payload = BridgeRequestFrame(
-        method: 'GET',
-        scheme: 'http',
-        authority: '127.0.0.1',
-        path: '/',
-        query: '',
-        protocol: '1.1',
-        headers: const <MapEntry<String, String>>[],
-        bodyBytes: Uint8List(0),
-      ).encodePayload();
-      await _writeFramedPayload(socket, payload);
-      socket.destroy();
-    });
-    addTearDown(() async => harness.close());
-
-    final (status, body) = await _requestText(
-      harness.baseUri.replace(path: '/'),
-    );
-    expect(status, HttpStatus.badGateway);
-    expect(body, contains('invalid bridge response frame type'));
-  });
-
-  test('returns 502 when bridge responds with invalid status code', () async {
-    final harness = await _startProxyHarness((socket) async {
-      final payload = _encodedResponsePayload(status: HttpStatus.ok);
-      payload[2] = 0;
-      payload[3] = 99;
-      await _writeFramedPayload(socket, payload);
-      socket.destroy();
-    });
-    addTearDown(() async => harness.close());
-
-    final (status, _) = await _requestText(harness.baseUri.replace(path: '/'));
-    expect(status, HttpStatus.badGateway);
-  });
-
-  test('accepts chunked bridge response frames', () async {
-    final harness = await _startProxyHarness((socket) async {
-      await _writeFramedPayloads(
-        socket,
-        _encodedChunkedResponsePayloads(
-          status: HttpStatus.ok,
-          bodyBytes: utf8.encode('chunked response'),
-        ),
-      );
-      socket.destroy();
-    });
-    addTearDown(() async => harness.close());
-
-    final (status, body) = await _requestText(
-      harness.baseUri.replace(path: '/'),
-    );
-    expect(status, HttpStatus.ok);
-    expect(body, 'chunked response');
-  });
-
-  test(
-    'dart:io reports a truncated body after a committed response is aborted',
-    () async {
-      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      addTearDown(() => server.close(force: true));
-      final flushed = Completer<void>();
-      server.listen((request) async {
-        request.response.bufferOutput = false;
-        request.response.write('partial');
-        await request.response.flush();
-        flushed.complete();
-      });
-      final client = HttpClient();
-      addTearDown(() => client.close(force: true));
-      final request = await client.getUrl(
-        Uri.parse('http://127.0.0.1:${server.port}/'),
-      );
-      final response = await request.close();
-      expect(response.statusCode, HttpStatus.ok);
-      final truncated = expectLater(
-        response.drain<void>(),
-        throwsA(isA<HttpException>()),
-      );
-      await flushed.future;
-      await server.close(force: true);
-      await truncated;
-    },
-  );
-
-  for (final invalidFrame in [false, true]) {
-    test(
-      'closes committed response without a second status line (invalid=$invalidFrame)',
-      () async {
-        final harness = await _startProxyHarness((socket) async {
-          final startPayload = BridgeResponseFrame(
-            status: HttpStatus.ok,
-            headers: const <MapEntry<String, String>>[],
-            bodyBytes: Uint8List(0),
-          ).encodeStartPayload();
-          await _writeFramedPayload(socket, startPayload);
-          if (invalidFrame) await _writeFramedPayload(socket, [1, 255]);
-          socket.destroy();
-        });
-        addTearDown(() async => harness.close());
-
-        final socket = await Socket.connect(
-          harness.baseUri.host,
-          harness.baseUri.port,
-        );
-        addTearDown(socket.destroy);
-        final received = latin1.decoder.bind(socket).join();
-        socket.write(
-          'GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n',
-        );
-        final wire = await received.timeout(const Duration(seconds: 3));
-        expect(wire, startsWith('HTTP/1.1 200 '));
-        expect('HTTP/1.1'.allMatches(wire), hasLength(1));
-        // No terminal chunk: the peer must observe a truncated response.
-        expect(wire.split('\r\n\r\n').skip(1).join('\r\n\r\n'), isEmpty);
-        await expectLater(
-          _requestText(harness.baseUri),
-          throwsA(isA<HttpException>()),
-        );
-      },
-    );
-  }
 }

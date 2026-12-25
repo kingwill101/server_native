@@ -1,10 +1,19 @@
 const std = @import("std");
 const abi = @import("abi.zig");
 const proxy = @import("proxy.zig");
+const conn_mod = @import("conn.zig");
+const reactor_mod = @import("reactor.zig");
 
 // Zig-only adapters; no new C exports or Dart bindings.
 pub const http2 = @import("http2.zig");
 pub const http3 = @import("http3.zig");
+/// Tick ABI types (abi_tick.zig): ExchangeView/TickResult layouts and the
+/// alloc/free pair. Types only for now; reactor exports land with the
+/// tick core (step 2) so transport_version stays 1 until then.
+pub const abi_tick = @import("abi_tick.zig");
+/// Lock-free acceptor-to-reactor queue (Vyukov MPSC, ported from
+/// relic_native). Internal building block for the tick core.
+pub const mpsc = @import("mpsc.zig");
 
 const c = @cImport({
     @cInclude("dart_api_dl.h");
@@ -12,6 +21,18 @@ const c = @cImport({
 
 export fn server_native_zig_transport_version() c_int {
     return 1;
+}
+
+/// Allocates `len` bytes for ownership transfer to native (respond /
+/// write_chunk) or for chunks Dart receives (read_chunk). Null when
+/// len == 0 or allocation fails. Pair with server_native_zig_free.
+export fn server_native_zig_alloc(len: usize) ?[*]u8 {
+    return abi_tick.allocBytes(len);
+}
+
+/// Frees a buffer from server_native_zig_alloc. Null is a no-op.
+export fn server_native_zig_free(ptr: ?[*]u8, len: usize) void {
+    abi_tick.freeBytes(ptr, len);
 }
 
 export fn server_native_zig_start_proxy_server(
@@ -227,6 +248,122 @@ export fn server_native_zig_queue_post_next(
     return post(port_id, &message);
 }
 
+/// Creates and registers a tick reactor for `handle`. The returned
+/// pointer is opaque to Dart; all traffic happens through tick/respond.
+export fn server_native_zig_reactor_create(handle: ?*anyopaque, dart_port: i64) ?*anyopaque {
+    const server = proxy.fromHandle(handle orelse return null);
+    const reactor = reactor_mod.Reactor.create(server, dart_port) catch return null;
+    server.registerReactor(reactor);
+    return @ptrCast(reactor);
+}
+
+export fn server_native_zig_reactor_destroy(reactor_ptr: ?*anyopaque) void {
+    const reactor: *reactor_mod.Reactor = @ptrCast(@alignCast(reactor_ptr orelse return));
+    reactor.server.unregisterReactor(reactor);
+    reactor.destroy();
+}
+
+/// Runs one tick. Writes up to `max` ready exchange views into `out`,
+/// then the count and pending flag (1 while work remains for Dart).
+export fn server_native_zig_reactor_tick(
+    reactor_ptr: ?*anyopaque,
+    wait_us: u32,
+    out: [*]*abi_tick.ExchangeView,
+    max: u32,
+    out_count: ?*u32,
+    out_pending: ?*u8,
+) void {
+    const reactor: *reactor_mod.Reactor = @ptrCast(@alignCast(reactor_ptr orelse return));
+    const result = reactor.tick(wait_us, out, max);
+    if (out_count) |ptr| ptr.* = result.count;
+    if (out_pending) |ptr| ptr.* = @intFromBool(result.pending);
+}
+
+/// Arms the isolate waiter; call only after a tick reported not pending.
+export fn server_native_zig_reactor_wait(reactor_ptr: ?*anyopaque) void {
+    const reactor: *reactor_mod.Reactor = @ptrCast(@alignCast(reactor_ptr orelse return));
+    reactor.waitArmed();
+}
+
+/// Records a full serialized HTTP response for the exchange. `data` must
+/// come from server_native_zig_alloc; ownership transfers (freed after
+/// the write completes, or on close).
+export fn server_native_zig_reactor_respond(
+    view: ?*abi_tick.ExchangeView,
+    data: ?[*]const u8,
+    len: usize,
+    close_after: u8,
+) void {
+    reactor_mod.Reactor.respond(view orelse return, data, len, close_after != 0);
+}
+
+/// Pulls the next body slice of a streamed exchange. Returns 1 with a
+/// borrowed slice in the out params (copy before the next call/tick),
+/// 0 when no body bytes are buffered yet, -1 at end of body, and -2 on
+/// error (idle timeout, framing error, or a non-streamed exchange).
+export fn server_native_zig_reactor_read_chunk(
+    view: ?*abi_tick.ExchangeView,
+    out_ptr: ?*?[*]u8,
+    out_len: ?*usize,
+) i32 {
+    const conn: *conn_mod.Conn = @fieldParentPtr("view", view orelse return -2);
+    var ptr: ?[*]const u8 = null;
+    var len: usize = 0;
+    const result = conn_mod.readChunk(conn, &ptr, &len);
+    if (out_ptr) |p| p.* = @constCast(ptr);
+    if (out_len) |p| p.* = len;
+    return switch (result) {
+        .chunk => 1,
+        .would_block => 0,
+        .end => -1,
+        .detach_end => -3,
+        .error_ => -2,
+    };
+}
+
+/// Starts a streamed response with a full head segment (ownership of
+/// `data` transfers, allocBytes like respond). Follow with
+/// respond_chunk calls and one respond_end.
+export fn server_native_zig_reactor_respond_start(
+    view: ?*abi_tick.ExchangeView,
+    data: ?[*]const u8,
+    len: usize,
+    close_after: u8,
+    chunked: u8,
+    detach: u8,
+) void {
+    const conn: *conn_mod.Conn = @fieldParentPtr("view", view orelse return);
+    conn_mod.respondStart(conn, data, len, close_after != 0, chunked != 0, detach != 0);
+}
+
+/// Queues one framed chunk; `data` is borrowed for the call only.
+export fn server_native_zig_reactor_respond_chunk(
+    view: ?*abi_tick.ExchangeView,
+    data: ?[*]const u8,
+    len: usize,
+) void {
+    const conn: *conn_mod.Conn = @fieldParentPtr("view", view orelse return);
+    conn_mod.respondChunk(conn, data, len);
+}
+
+/// Ends a streamed response (terminating chunk unless no-body).
+export fn server_native_zig_reactor_respond_end(view: ?*abi_tick.ExchangeView) void {
+    const conn: *conn_mod.Conn = @fieldParentPtr("view", view orelse return);
+    conn_mod.respondEnd(conn);
+}
+
+/// Aborts the exchange after a handler failure (flush, then close).
+export fn server_native_zig_reactor_abort(view: ?*abi_tick.ExchangeView) void {
+    const conn: *conn_mod.Conn = @fieldParentPtr("view", view orelse return);
+    conn_mod.abortStream(conn);
+}
+
+/// Records that Dart wrote up to `len` bytes into the exchange head
+/// scratch (the bytes after the head in the input buffer).
+export fn server_native_zig_reactor_respond_inline(view: ?*abi_tick.ExchangeView, len: usize, close_after: u8) void {
+    reactor_mod.Reactor.respondInline(view orelse return, len, close_after != 0);
+}
+
 test "reports the active Zig transport ABI version" {
     try std.testing.expectEqual(@as(c_int, 1), server_native_zig_transport_version());
 }
@@ -261,7 +398,7 @@ test "FFI nullable lifecycle and response arguments fail without touching output
 
 test "FFI queue rejects invalid capacity and malformed descriptors without queuing" {
     try std.testing.expect(server_native_zig_queue_create(0) == null);
-    try std.testing.expect(server_native_zig_queue_create(257) == null);
+    try std.testing.expect(server_native_zig_queue_create(@import("event_queue.zig").max_queue_slots + 1) == null);
     const handle = server_native_zig_queue_create(1) orelse return error.OutOfMemory;
     defer server_native_zig_queue_destroy(handle);
     const malformed = [_]u8{255} ** 28;

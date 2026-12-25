@@ -78,7 +78,7 @@ library;
 ///       ],
 ///       bodyBytes: Uint8List.fromList('ok'.codeUnits),
 ///     );
-///   }, host: '127.0.0.1', port: 8080, nativeDirect: true);
+///   }, host: '127.0.0.1', port: 8080);
 /// }
 /// ```
 /// {@endtemplate}

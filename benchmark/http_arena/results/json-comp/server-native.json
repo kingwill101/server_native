@@ -1,0 +1,21 @@
+{
+  "framework": "server-native",
+  "language": "Dart",
+  "rps": 132413,
+  "avg_latency": "3.79ms",
+  "p99_latency": "10.80ms",
+  "max_latency": "",
+  "cpu": "289.6%",
+  "memory": "140MiB",
+  "connections": 512,
+  "threads": 4,
+  "duration": "5s",
+  "pipeline": 1,
+  "bandwidth": "173.70MB/s",
+  "input_bw": "9.85MB/s",
+  "reconnects": 26502,
+  "status_2xx": 662067,
+  "status_3xx": 0,
+  "status_4xx": 0,
+  "status_5xx": 0
+}

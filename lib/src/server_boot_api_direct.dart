@@ -17,6 +17,7 @@ final class NativeDirectRequest {
     required String protocol,
     required List<MapEntry<String, String>> headers,
     required this.body,
+    Uint8List? inlineBodyBytes,
   }) : _frame = null,
        _payload = null,
        _method = method,
@@ -25,10 +26,36 @@ final class NativeDirectRequest {
        _path = path,
        _query = query,
        _protocol = protocol,
-       _headers = List<MapEntry<String, String>>.unmodifiable(headers);
+       _headers = List<MapEntry<String, String>>.unmodifiable(headers),
+       _inlineBodyBytes = inlineBodyBytes;
+
+  /// Tick-transport request whose [headers] list is already
+  /// unmodifiable and owned by the transport memo; skips the public
+  /// constructor's defensive copy.
+  NativeDirectRequest._tick({
+    required String method,
+    required String scheme,
+    required String authority,
+    required String path,
+    required String query,
+    required String protocol,
+    required List<MapEntry<String, String>> headers,
+    required this.body,
+    Uint8List? inlineBodyBytes,
+  }) : _frame = null,
+       _payload = null,
+       _method = method,
+       _scheme = scheme,
+       _authority = authority,
+       _path = path,
+       _query = query,
+       _protocol = protocol,
+       _headers = headers,
+       _inlineBodyBytes = inlineBodyBytes;
 
   NativeDirectRequest._fromFrame(this._frame, this.body)
     : _payload = null,
+      _inlineBodyBytes = null,
       _method = null,
       _scheme = null,
       _authority = null,
@@ -39,6 +66,7 @@ final class NativeDirectRequest {
 
   NativeDirectRequest._fromPayload(this._payload, this.body)
     : _frame = null,
+      _inlineBodyBytes = null,
       _method = null,
       _scheme = null,
       _authority = null,
@@ -49,6 +77,7 @@ final class NativeDirectRequest {
 
   final BridgeRequestFrame? _frame;
   final _DirectPayloadRequestView? _payload;
+  final Uint8List? _inlineBodyBytes;
   final String? _method;
   final String? _scheme;
   final String? _authority;
@@ -59,6 +88,12 @@ final class NativeDirectRequest {
 
   /// Request body stream.
   final Stream<Uint8List> body;
+
+  /// Request body bytes when fully buffered inline at dispatch
+  /// (tick transport, non-streamed exchanges); null when the body
+  /// streams. When non-null it is the complete body and [body]
+  /// replays it.
+  Uint8List? get inlineBodyBytes => _inlineBodyBytes;
 
   /// HTTP method (for example `GET`, `POST`).
   String get method => _frame?.method ?? _payload?.method ?? _method!;
@@ -210,5 +245,6 @@ final class NativeDirectResponse {
 
 /// Direct callback signature used by [serveNativeDirect] and
 /// [serveSecureNativeDirect].
-typedef NativeDirectHandler =
-    FutureOr<NativeDirectResponse> Function(NativeDirectRequest request);
+typedef NativeDirectHandler = FutureOr<NativeDirectResponse> Function(
+  NativeDirectRequest request,
+);

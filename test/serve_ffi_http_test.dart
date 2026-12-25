@@ -52,7 +52,6 @@ Future<_RunningHttpBridgeServer> _startHttpBridgeServer(
   int backlog = 0,
   bool v6Only = false,
   bool shared = false,
-  bool nativeCallback = false,
 }) async {
   final shutdown = Completer<void>();
   final port = await _reservePort();
@@ -65,7 +64,6 @@ Future<_RunningHttpBridgeServer> _startHttpBridgeServer(
     shared: shared,
     echo: false,
     http3: false,
-    nativeCallback: nativeCallback,
     shutdownSignal: shutdown.future,
   );
 
@@ -146,7 +144,7 @@ void main() {
   });
 
   test(
-    'serveNativeHttp keeps HttpRequest compatibility with nativeCallback',
+    'serveNativeHttp keeps HttpRequest compatibility with direct callback',
     () async {
       final running = await _startHttpBridgeServer((request) async {
         final requestBody = await utf8.decoder.bind(request).join();
@@ -160,7 +158,7 @@ void main() {
           }),
         );
         await request.response.close();
-      }, nativeCallback: true);
+      });
 
       final client = HttpClient();
       try {
@@ -213,7 +211,7 @@ void main() {
     await _stopServer(running);
   });
 
-  for (final mode in ['HttpServer', 'bridge', 'direct']) {
+  for (final mode in ['HttpServer', 'direct']) {
     for (final serverCloses in [false, true]) {
       test('WebSocket close parity $mode serverCloses=$serverCloses', () async {
         final serverDone = Completer<void>();
@@ -248,10 +246,7 @@ void main() {
           addTearDown(() => server.close(force: true));
           uri = Uri.parse('ws://127.0.0.1:${server.port}/ws');
         } else {
-          final running = await _startHttpBridgeServer(
-            handler,
-            nativeCallback: mode == 'direct',
-          );
+          final running = await _startHttpBridgeServer(handler);
           addTearDown(() => _stopServer(running));
           uri = running.baseUri.replace(scheme: 'ws', path: '/ws');
         }
@@ -279,43 +274,38 @@ void main() {
     }
   }
 
-  for (final nativeCallback in [false, true]) {
-    test(
-      'WebSocket repeats text and binary echo (nativeCallback=$nativeCallback)',
-      () async {
-        final running = await _startHttpBridgeServer((request) async {
-          if (request.uri.path != '/ws') {
-            await request.response.close();
-            return;
-          }
-          final socket = await WebSocketTransformer.upgrade(request);
-          socket.listen(socket.add, onDone: () => socket.close());
-        }, nativeCallback: nativeCallback);
-        addTearDown(() => _stopServer(running));
-        final socket = await WebSocket.connect(
-          running.baseUri.replace(scheme: 'ws', path: '/ws').toString(),
-          compression: CompressionOptions.compressionOff,
-        ).timeout(const Duration(seconds: 3));
-        addTearDown(() => socket.close());
-        final messages = StreamIterator<dynamic>(socket);
-        for (final payload in <Object>[
-          'first',
-          Uint8List.fromList(List.generate(32768, (i) => i % 256)),
-          '',
-          'last',
-        ]) {
-          socket.add(payload);
-          expect(
-            await messages.moveNext().timeout(const Duration(seconds: 3)),
-            isTrue,
-          );
-          expect(messages.current, payload);
-        }
-        await messages.cancel();
-        await socket.close();
-      },
-    );
-  }
+  test('WebSocket repeats text and binary echo (direct)', () async {
+    final running = await _startHttpBridgeServer((request) async {
+      if (request.uri.path != '/ws') {
+        await request.response.close();
+        return;
+      }
+      final socket = await WebSocketTransformer.upgrade(request);
+      socket.listen(socket.add, onDone: () => socket.close());
+    });
+    addTearDown(() => _stopServer(running));
+    final socket = await WebSocket.connect(
+      running.baseUri.replace(scheme: 'ws', path: '/ws').toString(),
+      compression: CompressionOptions.compressionOff,
+    ).timeout(const Duration(seconds: 3));
+    addTearDown(() => socket.close());
+    final messages = StreamIterator<dynamic>(socket);
+    for (final payload in <Object>[
+      'first',
+      Uint8List.fromList(List.generate(32768, (i) => i % 256)),
+      '',
+      'last',
+    ]) {
+      socket.add(payload);
+      expect(
+        await messages.moveNext().timeout(const Duration(seconds: 3)),
+        isTrue,
+      );
+      expect(messages.current, payload);
+    }
+    await messages.cancel();
+    await socket.close();
+  });
 
   test('serveNativeHttp supports WebSocket upgrade', () async {
     final running = await _startHttpBridgeServer((request) async {
@@ -349,7 +339,7 @@ void main() {
   });
 
   test(
-    'serveNativeHttp supports WebSocket upgrade with nativeCallback',
+    'serveNativeHttp supports WebSocket upgrade with direct callback',
     () async {
       final running = await _startHttpBridgeServer((request) async {
         if (request.uri.path == '/ws') {
@@ -363,7 +353,7 @@ void main() {
         }
         request.response.statusCode = HttpStatus.notFound;
         await request.response.close();
-      }, nativeCallback: true);
+      });
 
       final wsUri = running.baseUri.replace(scheme: 'ws', path: '/ws');
       final webSocket = await WebSocket.connect(wsUri.toString());
@@ -382,57 +372,53 @@ void main() {
     },
   );
 
-  test(
-    'serveNativeHttp supports manual websocket handshake with detachSocket(writeHeaders: false) in nativeCallback mode',
-    () async {
-      const key = 'dGhlIHNhbXBsZSBub25jZQ==';
-      const accept = 's3pPLMBiTxaQ9kYGzzhZRbK+xOo=';
-      final running = await _startHttpBridgeServer((request) async {
-        if (request.uri.path != '/ws-manual') {
-          request.response.statusCode = HttpStatus.notFound;
-          await request.response.close();
-          return;
-        }
-        final socket = await request.response.detachSocket(writeHeaders: false);
-        socket.add(
-          ascii.encode(
-            'HTTP/1.1 101 Switching Protocols\r\n'
-            'Upgrade: websocket\r\n'
-            'Connection: Upgrade\r\n'
-            'Sec-WebSocket-Accept: $accept\r\n'
-            '\r\n',
-          ),
-        );
-        await socket.flush();
-        await socket.close();
-      }, nativeCallback: true);
-
-      final socket = await Socket.connect('127.0.0.1', running.baseUri.port);
-      try {
-        socket.add(
-          ascii.encode(
-            'GET /ws-manual HTTP/1.1\r\n'
-            'Host: 127.0.0.1:${running.baseUri.port}\r\n'
-            'Upgrade: websocket\r\n'
-            'Connection: Upgrade\r\n'
-            'Sec-WebSocket-Version: 13\r\n'
-            'Sec-WebSocket-Key: $key\r\n'
-            '\r\n',
-          ),
-        );
-        await socket.flush();
-        final preface = await _readHttpPreface(
-          socket,
-        ).timeout(const Duration(seconds: 3));
-        expect(preface, startsWith('HTTP/1.1 101 Switching Protocols\r\n'));
-        expect(preface, contains('Upgrade: websocket\r\n'));
-        expect(preface, contains('Connection: Upgrade\r\n'));
-        expect(preface, contains('Sec-WebSocket-Accept: $accept\r\n'));
-      } finally {
-        await socket.close();
+  test('serveNativeHttp supports manual websocket handshake with detachSocket(writeHeaders: false) in direct mode', () async {
+    const key = 'dGhlIHNhbXBsZSBub25jZQ==';
+    const accept = 's3pPLMBiTxaQ9kYGzzhZRbK+xOo=';
+    final running = await _startHttpBridgeServer((request) async {
+      if (request.uri.path != '/ws-manual') {
+        request.response.statusCode = HttpStatus.notFound;
+        await request.response.close();
+        return;
       }
+      final socket = await request.response.detachSocket(writeHeaders: false);
+      socket.add(
+        ascii.encode(
+          'HTTP/1.1 101 Switching Protocols\r\n'
+          'Upgrade: websocket\r\n'
+          'Connection: Upgrade\r\n'
+          'Sec-WebSocket-Accept: $accept\r\n'
+          '\r\n',
+        ),
+      );
+      await socket.flush();
+      await socket.close();
+    });
 
-      await _stopServer(running);
-    },
-  );
+    final socket = await Socket.connect('127.0.0.1', running.baseUri.port);
+    try {
+      socket.add(
+        ascii.encode(
+          'GET /ws-manual HTTP/1.1\r\n'
+          'Host: 127.0.0.1:${running.baseUri.port}\r\n'
+          'Upgrade: websocket\r\n'
+          'Connection: Upgrade\r\n'
+          'Sec-WebSocket-Version: 13\r\n'
+          'Sec-WebSocket-Key: $key\r\n'
+          '\r\n',
+        ),
+      );
+      await socket.flush();
+      final preface = await _readHttpPreface(socket)
+          .timeout(const Duration(seconds: 3));
+      expect(preface, startsWith('HTTP/1.1 101 Switching Protocols\r\n'));
+      expect(preface, contains('Upgrade: websocket\r\n'));
+      expect(preface, contains('Connection: Upgrade\r\n'));
+      expect(preface, contains('Sec-WebSocket-Accept: $accept\r\n'));
+    } finally {
+      await socket.close();
+    }
+
+    await _stopServer(running);
+  });
 }

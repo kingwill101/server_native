@@ -31,31 +31,26 @@ int _peekFrameType(Uint8List payload) {
 
 /// Returns whether [version] is accepted by the current bridge runtime.
 bool _isSupportedBridgeProtocolVersion(int version) {
-  return version == bridgeFrameProtocolVersion ||
-      version == _bridgeFrameProtocolVersionLegacy;
+  return version == bridgeFrameProtocolVersion;
 }
 
 /// Request frame type used for encode operations.
-int get _requestFrameTypeForEncode => _encodeTokenizedHeaderFrameTypes
-    ? _bridgeRequestFrameTypeTokenized
-    : _bridgeRequestFrameType;
+const int _requestFrameTypeForEncode = _bridgeRequestFrameTypeTokenized;
 
 /// Request-start frame type used for encode operations.
-int get _requestStartFrameTypeForEncode => _encodeTokenizedHeaderFrameTypes
-    ? _bridgeRequestStartFrameTypeTokenized
-    : _bridgeRequestStartFrameType;
+const int _requestStartFrameTypeForEncode =
+    _bridgeRequestStartFrameTypeTokenized;
 
 /// Response frame type used for encode operations.
-int get _responseFrameTypeForEncode => _bridgeResponseFrameTypeTokenized;
+const int _responseFrameTypeForEncode = _bridgeResponseFrameTypeTokenized;
 
 /// Response-start frame type used for encode operations.
-int get _responseStartFrameTypeForEncode =>
+const int _responseStartFrameTypeForEncode =
     _bridgeResponseStartFrameTypeTokenized;
 
 /// Returns whether [frameType] is a valid request payload frame.
 bool _isRequestFrameType(int frameType) {
-  return frameType == _bridgeRequestFrameType ||
-      frameType == _bridgeRequestFrameTypeTokenized;
+  return frameType == _bridgeRequestFrameTypeTokenized;
 }
 
 /// Returns whether [frameType] is a tokenized request payload frame.
@@ -65,8 +60,7 @@ bool _isTokenizedRequestFrameType(int frameType) {
 
 /// Returns whether [frameType] is a request-start frame.
 bool _isRequestStartFrameType(int frameType) {
-  return frameType == _bridgeRequestStartFrameType ||
-      frameType == _bridgeRequestStartFrameTypeTokenized;
+  return frameType == _bridgeRequestStartFrameTypeTokenized;
 }
 
 /// Returns whether [frameType] is a tokenized request-start frame.
@@ -76,8 +70,7 @@ bool _isTokenizedRequestStartFrameType(int frameType) {
 
 /// Returns whether [frameType] is a valid response payload frame.
 bool _isResponseFrameType(int frameType) {
-  return frameType == _bridgeResponseFrameType ||
-      frameType == _bridgeResponseFrameTypeTokenized;
+  return frameType == _bridgeResponseFrameTypeTokenized;
 }
 
 /// Returns whether [frameType] is a tokenized response payload frame.
@@ -87,8 +80,7 @@ bool _isTokenizedResponseFrameType(int frameType) {
 
 /// Returns whether [frameType] is a response-start frame.
 bool _isResponseStartFrameType(int frameType) {
-  return frameType == _bridgeResponseStartFrameType ||
-      frameType == _bridgeResponseStartFrameTypeTokenized;
+  return frameType == _bridgeResponseStartFrameTypeTokenized;
 }
 
 /// Returns whether [frameType] is a tokenized response-start frame.

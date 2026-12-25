@@ -12,9 +12,9 @@ final class _NativeDirectRequestStreamState {
   BridgeDetachedSocket? detachedSocket;
   int responseStatusCode = HttpStatus.ok;
   bool detachedSocketUsesTunnel = false;
-  final tunnelInputClosed = Completer<void>();
-  final detachedReady = Completer<void>();
-  final List<Uint8List> _pendingUnconsumedBodyChunks = <Uint8List>[];
+  late final tunnelInputClosed = Completer<void>();
+  late final detachedReady = Completer<void>();
+  late final List<Uint8List> _pendingUnconsumedBodyChunks = <Uint8List>[];
   bool requestEnded = false;
   bool responseCompleted = false;
   bool _trackedClosed = false;
@@ -67,6 +67,7 @@ NativeProxyServer _startNativeDirectProxy({
   required String? tlsKeyPath,
   required String? tlsCertPassword,
   required _BridgeHandlePayload directPayloadHandler,
+  NativeDirectHandler? tickHandler,
   required _BridgeHandleStream handleStream,
   void Function()? onSocketOpened,
   void Function()? onSocketClosed,
@@ -511,10 +512,6 @@ NativeProxyServer _startNativeDirectProxy({
   final proxy = NativeProxyServer.start(
     host: host,
     port: port,
-    // Direct queue mode does not use a Dart bridge socket. Keep the backend
-    // endpoint empty so Zig can distinguish it from bridge mode.
-    backendHost: '',
-    backendPort: 0,
     backlog: backlog,
     v6Only: v6Only,
     shared: shared,
@@ -527,6 +524,55 @@ NativeProxyServer _startNativeDirectProxy({
     directRequestCallback: null,
   );
   proxyRef = proxy;
+
+  // Synchronous tick drain handles reactor-owned HTTP/1.1
+  // connections (plaintext and TLS). The frame poll loop below keeps
+  // running alongside it for HTTP/2/HTTP/3 request frames, which the
+  // protocol workers deliver through the request queue.
+  final tickCapable = proxyRef.tickSupported;
+  // HTTP/1.1 responses advertise HTTP/3 exactly like the Zig
+  // ResponseWriter did (alt-svc on the TCP port) when enabled.
+  final http3Port = enableHttp3 ? proxyRef.port : 0;
+  if (tickCapable && tickHandler != null) {
+    _startTickDrain(
+      proxyRef,
+      onExchange: (viewPtr, view, streamedBody, {feed}) => _handleTickExchange(
+        proxyRef,
+        tickHandler,
+        viewPtr,
+        view,
+        streamedBody: streamedBody,
+        feed: feed,
+        http3Port: http3Port,
+      ),
+      onSocketOpened: onSocketOpened,
+      onRequestStarted: onRequestStarted,
+      onRequestCompleted: onRequestCompleted,
+      onSocketClosed: onSocketClosed,
+    );
+  } else if (tickCapable) {
+    // HttpServer mode: same drain, HttpRequest adapter.
+    // feedAlways: detach may happen at any point in the exchange, so
+    // every exchange pulls through a detach-capable feed.
+    _startTickDrain(
+      proxyRef,
+      feedAlways: true,
+      onExchange: (viewPtr, view, streamedBody, {feed}) =>
+          _handleTickHttpExchange(
+            proxyRef,
+            handleStream,
+            viewPtr,
+            view,
+            streamedBody: streamedBody,
+            feed: feed,
+            http3Port: http3Port,
+          ),
+      onSocketOpened: onSocketOpened,
+      onRequestStarted: onRequestStarted,
+      onRequestCompleted: onRequestCompleted,
+      onSocketClosed: onSocketClosed,
+    );
+  }
 
   unawaited(() async {
     var drained = 0;

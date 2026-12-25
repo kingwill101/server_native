@@ -14,7 +14,6 @@ Future<void> serveNative(
   bool shared = false,
   bool http2 = false,
   bool http3 = true,
-  bool nativeCallback = true,
   Future<void>? shutdownSignal,
 }) {
   final runtime = BridgeHttpRuntime(handler);
@@ -30,10 +29,7 @@ Future<void> serveNative(
     requestClientCertificate: false,
     http2: http2,
     http3: http3,
-    nativeDirectCallback: nativeCallback,
     shutdownSignal: shutdownSignal,
-    handleFrame: (frame) async =>
-        _BridgeHandleFrameResult.frame(await runtime.handleFrame(frame)),
     handlePayload: (payload) async => _BridgeHandleFrameResult.frame(
       await runtime.handleFrame(BridgeRequestFrame.decodePayload(payload)),
     ),
@@ -60,7 +56,6 @@ Future<void> serveSecureNative(
   bool shared = false,
   bool http2 = false,
   bool http3 = true,
-  bool nativeCallback = true,
   Future<void>? shutdownSignal,
 }) {
   if (certificatePath == null || certificatePath.isEmpty) {
@@ -91,13 +86,10 @@ Future<void> serveSecureNative(
     requestClientCertificate: requestClientCertificate,
     http2: http2,
     http3: http3,
-    nativeDirectCallback: nativeCallback,
     shutdownSignal: shutdownSignal,
     tlsCertPath: certificatePath,
     tlsKeyPath: keyPath,
     tlsCertPassword: certificatePassword,
-    handleFrame: (frame) async =>
-        _BridgeHandleFrameResult.frame(await runtime.handleFrame(frame)),
     handlePayload: (payload) async => _BridgeHandleFrameResult.frame(
       await runtime.handleFrame(BridgeRequestFrame.decodePayload(payload)),
     ),
@@ -120,7 +112,6 @@ Future<void> serveNativeMulti(
   bool shared = false,
   bool http2 = false,
   bool http3 = true,
-  bool nativeCallback = true,
   Future<void>? shutdownSignal,
 }) async {
   if (binds.isEmpty) {
@@ -153,10 +144,7 @@ Future<void> serveNativeMulti(
       requestClientCertificate: false,
       http2: http2,
       http3: http3,
-      nativeDirectCallback: nativeCallback,
       shutdownSignal: internalShutdown.future,
-      handleFrame: (frame) async =>
-          _BridgeHandleFrameResult.frame(await runtime.handleFrame(frame)),
       handlePayload: (payload) async => _BridgeHandleFrameResult.frame(
         await runtime.handleFrame(BridgeRequestFrame.decodePayload(payload)),
       ),
@@ -190,7 +178,6 @@ Future<void> serveSecureNativeMulti(
   bool shared = false,
   bool http2 = false,
   bool http3 = true,
-  bool nativeCallback = true,
   Future<void>? shutdownSignal,
 }) async {
   if (binds.isEmpty) {
@@ -237,13 +224,10 @@ Future<void> serveSecureNativeMulti(
       requestClientCertificate: requestClientCertificate,
       http2: http2,
       http3: http3,
-      nativeDirectCallback: nativeCallback,
       shutdownSignal: internalShutdown.future,
       tlsCertPath: certificatePath,
       tlsKeyPath: keyPath,
       tlsCertPassword: certificatePassword,
-      handleFrame: (frame) async =>
-          _BridgeHandleFrameResult.frame(await runtime.handleFrame(frame)),
       handlePayload: (payload) async => _BridgeHandleFrameResult.frame(
         await runtime.handleFrame(BridgeRequestFrame.decodePayload(payload)),
       ),
@@ -265,10 +249,6 @@ Future<void> serveSecureNativeMulti(
 /// Boots the Zig-native transport and dispatches `HttpRequest` objects to
 /// [handler], similar to listening on `dart:io` `HttpServer`.
 ///
-/// [nativeCallback] defaults to `true`, which bypasses the bridge socket and
-/// delivers requests through the native callback transport while keeping
-/// `HttpRequest`/`HttpResponse` compatibility.
-/// Set [nativeCallback] to `false` to use bridge socket transport.
 ///
 /// {@macro server_native_serve_http_handler_example}
 Future<void> serveNativeHttp(
@@ -281,7 +261,6 @@ Future<void> serveNativeHttp(
   bool shared = false,
   bool http2 = false,
   bool http3 = true,
-  bool nativeCallback = true,
   Future<void>? shutdownSignal,
 }) {
   final runtime = BridgeHttpRuntime(handler);
@@ -297,10 +276,7 @@ Future<void> serveNativeHttp(
     requestClientCertificate: false,
     http2: http2,
     http3: http3,
-    nativeDirectCallback: nativeCallback,
     shutdownSignal: shutdownSignal,
-    handleFrame: (frame) async =>
-        _BridgeHandleFrameResult.frame(await runtime.handleFrame(frame)),
     handlePayload: (payload) async => _BridgeHandleFrameResult.frame(
       await runtime.handleFrame(BridgeRequestFrame.decodePayload(payload)),
     ),
@@ -311,10 +287,6 @@ Future<void> serveNativeHttp(
 /// Boots the Zig-native TLS transport and dispatches `HttpRequest` objects to
 /// [handler], similar to listening on `dart:io` `HttpServer`.
 ///
-/// [nativeCallback] defaults to `true`, which bypasses the bridge socket and
-/// delivers requests through the native callback transport while keeping
-/// `HttpRequest`/`HttpResponse` compatibility.
-/// Set [nativeCallback] to `false` to use bridge socket transport.
 ///
 /// {@macro server_native_serve_http_handler_example}
 Future<void> serveSecureNativeHttp(
@@ -330,7 +302,6 @@ Future<void> serveSecureNativeHttp(
   bool shared = false,
   bool http2 = false,
   bool http3 = true,
-  bool nativeCallback = true,
   Future<void>? shutdownSignal,
 }) {
   if (certificatePath == null || certificatePath.isEmpty) {
@@ -361,13 +332,10 @@ Future<void> serveSecureNativeHttp(
     requestClientCertificate: requestClientCertificate,
     http2: http2,
     http3: http3,
-    nativeDirectCallback: nativeCallback,
     shutdownSignal: shutdownSignal,
     tlsCertPath: certificatePath,
     tlsKeyPath: keyPath,
     tlsCertPassword: certificatePassword,
-    handleFrame: (frame) async =>
-        _BridgeHandleFrameResult.frame(await runtime.handleFrame(frame)),
     handlePayload: (payload) async => _BridgeHandleFrameResult.frame(
       await runtime.handleFrame(BridgeRequestFrame.decodePayload(payload)),
     ),
@@ -389,7 +357,6 @@ Future<void> serveNativeDirect(
   bool shared = false,
   bool http2 = false,
   bool http3 = true,
-  bool nativeDirect = false,
   Future<void>? shutdownSignal,
 }) {
   final normalizedHost = _normalizeBindHost(host, 'host');
@@ -404,9 +371,8 @@ Future<void> serveNativeDirect(
     requestClientCertificate: false,
     http2: http2,
     http3: http3,
-    nativeDirectCallback: nativeDirect,
+    tickDirectHandler: handler,
     shutdownSignal: shutdownSignal,
-    handleFrame: (frame) => _handleDirectFrame(handler, frame),
     handlePayload: (payload) => _handleDirectPayload(handler, payload),
     handleStream:
         ({
@@ -415,6 +381,7 @@ Future<void> serveNativeDirect(
           required onResponseStart,
           required onResponseChunk,
           onDetachedSocket,
+          bufferUntilClose = false,
         }) => _handleDirectStream(
           handler,
           frame: frame,
@@ -422,6 +389,7 @@ Future<void> serveNativeDirect(
           onResponseStart: onResponseStart,
           onResponseChunk: onResponseChunk,
           onDetachedSocket: onDetachedSocket,
+          bufferUntilClose: bufferUntilClose,
         ),
   );
 }
@@ -443,7 +411,6 @@ Future<void> serveSecureNativeDirect(
   bool shared = false,
   bool http2 = false,
   bool http3 = true,
-  bool nativeDirect = false,
   Future<void>? shutdownSignal,
 }) {
   if (certificatePath == null || certificatePath.isEmpty) {
@@ -473,12 +440,11 @@ Future<void> serveSecureNativeDirect(
     requestClientCertificate: requestClientCertificate,
     http2: http2,
     http3: http3,
-    nativeDirectCallback: nativeDirect,
+    tickDirectHandler: handler,
     shutdownSignal: shutdownSignal,
     tlsCertPath: certificatePath,
     tlsKeyPath: keyPath,
     tlsCertPassword: certificatePassword,
-    handleFrame: (frame) => _handleDirectFrame(handler, frame),
     handlePayload: (payload) => _handleDirectPayload(handler, payload),
     handleStream:
         ({
@@ -487,6 +453,7 @@ Future<void> serveSecureNativeDirect(
           required onResponseStart,
           required onResponseChunk,
           onDetachedSocket,
+          bufferUntilClose = false,
         }) => _handleDirectStream(
           handler,
           frame: frame,
@@ -494,6 +461,7 @@ Future<void> serveSecureNativeDirect(
           onResponseStart: onResponseStart,
           onResponseChunk: onResponseChunk,
           onDetachedSocket: onDetachedSocket,
+          bufferUntilClose: bufferUntilClose,
         ),
   );
 }

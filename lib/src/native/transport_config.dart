@@ -10,10 +10,6 @@ final class NativeTransportConfig {
   NativeTransportConfig({
     required this.host,
     required this.port,
-    required this.backendHost,
-    required this.backendPort,
-    this.backendKind = bridgeBackendKindTcp,
-    this.backendPath,
     this.backlog = 0,
     this.v6Only = false,
     this.shared = false,
@@ -26,21 +22,6 @@ final class NativeTransportConfig {
     this.benchmarkMode = benchmarkModeNone,
     this.directRequestCallback,
   }) {
-    if (backendKind < 0 || backendKind > 255) {
-      throw ArgumentError.value(
-        backendKind,
-        'backendKind',
-        'backendKind must be between 0 and 255',
-      );
-    }
-    if (backendKind == bridgeBackendKindUnix &&
-        (backendPath?.isEmpty ?? true)) {
-      throw ArgumentError.value(
-        backendPath,
-        'backendPath',
-        'backendPath is required when backendKind is Unix',
-      );
-    }
     if (benchmarkMode < 0 || benchmarkMode > 255) {
       throw ArgumentError.value(
         benchmarkMode,
@@ -62,10 +43,6 @@ final class NativeTransportConfig {
 
   final String host;
   final int port;
-  final String backendHost;
-  final int backendPort;
-  final int backendKind;
-  final String? backendPath;
   final int backlog;
   final bool v6Only;
   final bool shared;
@@ -86,8 +63,6 @@ final class NativeTransportConfig {
       ffi.Pointer<ffi.Uint16>,
     )
     start, {
-    String? effectiveBackendHost,
-    int? effectiveBackendPort,
     ffi.Pointer<ffi.Void>? callback,
   }) => using((arena) {
     final config = arena<abi.ServerNativeProxyConfig>();
@@ -98,10 +73,6 @@ final class NativeTransportConfig {
     config.ref
       ..host = string(host)
       ..port = port
-      ..backend_host = string(effectiveBackendHost ?? backendHost)
-      ..backend_port = effectiveBackendPort ?? backendPort
-      ..backend_kind = backendKind
-      ..backend_path = string(backendPath)
       ..backlog = backlog
       ..v6_only = v6Only ? 1 : 0
       ..shared = shared ? 1 : 0

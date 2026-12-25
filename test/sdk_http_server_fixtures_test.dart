@@ -8,18 +8,13 @@ import 'package:test/test.dart';
 
 Future<HttpServer> _bind(String mode) => mode == 'sdk'
     ? HttpServer.bind(InternetAddress.loopbackIPv4, 0)
-    : NativeHttpServer.bind(
-        InternetAddress.loopbackIPv4,
-        0,
-        nativeCallback: mode == 'direct',
-        http3: false,
-      );
+    : NativeHttpServer.bind(InternetAddress.loopbackIPv4, 0, http3: false);
 
 void main() {
   final fixtures = jsonDecode(
     File('test/fixtures/http_server/requests.json').readAsStringSync(),
   ) as List;
-  for (final mode in ['sdk', 'direct', 'bridge']) {
+  for (final mode in ['sdk', 'direct']) {
     group(mode, () {
       for (final fixture in fixtures.cast<Map<String, dynamic>>()) {
         test('wire fixture: ${fixture['name']}', () async {

@@ -2,6 +2,13 @@
 
 All notable changes to `server_native` will be documented in this file.
 
+## 1.0.0-dev.2
+
+- Refresh the release metadata after `1.0.0-dev.1` was published: retain the
+  bundled Linux x64 and ARM64 Zig libraries and the Dart tick transport ABI.
+- Fix the HttpArena entry's local package path and stage it at the path expected
+  by its Docker build.
+
 ## 1.0.0-dev.1
 
 - Align Firehose package tags with the pub.dev `server_native-v{{version}}` policy.

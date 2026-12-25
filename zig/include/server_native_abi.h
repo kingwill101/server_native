@@ -11,10 +11,6 @@ typedef struct ProxyServerHandle ProxyServerHandle;
 typedef struct ServerNativeProxyConfig {
   const char *host;
   uint16_t port;
-  const char *backend_host;
-  uint16_t backend_port;
-  uint8_t backend_kind;
-  const char *backend_path;
   uint32_t backlog;
   uint8_t v6_only;
   uint8_t shared;

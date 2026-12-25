@@ -118,11 +118,7 @@ final class BridgeResponseFrame {
     writer.writeUint16(status);
     writer.writeUint32(headerCount);
     for (var i = 0; i < headerCount; i++) {
-      _writeHeaderName(
-        writer,
-        headerNameAt(i),
-        tokenized: _encodeTokenizedHeaderFrameTypes,
-      );
+      _writeHeaderName(writer, headerNameAt(i), tokenized: true);
       writer.writeString(headerValueAt(i));
     }
     writer.writeBytes(bodyBytes);
@@ -140,11 +136,7 @@ final class BridgeResponseFrame {
     writer.writeUint16(status);
     writer.writeUint32(headerCount);
     for (var i = 0; i < headerCount; i++) {
-      _writeHeaderName(
-        writer,
-        headerNameAt(i),
-        tokenized: _encodeTokenizedHeaderFrameTypes,
-      );
+      _writeHeaderName(writer, headerNameAt(i), tokenized: true);
       writer.writeString(headerValueAt(i));
     }
     writer.writeUint32(bodyBytes.length);
@@ -190,11 +182,7 @@ final class BridgeResponseFrame {
     writer.writeUint16(status);
     writer.writeUint32(headerCount);
     for (var i = 0; i < headerCount; i++) {
-      _writeHeaderName(
-        writer,
-        headerNameAt(i),
-        tokenized: _encodeTokenizedHeaderFrameTypes,
-      );
+      _writeHeaderName(writer, headerNameAt(i), tokenized: true);
       writer.writeString(headerValueAt(i));
     }
     return writer.takeBytes();

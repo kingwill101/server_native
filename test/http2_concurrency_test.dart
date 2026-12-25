@@ -114,14 +114,12 @@ void main() {
                   keyPath: 'zig/src/testdata/tls-key.pem',
                   http2: true,
                   http3: false,
-                  nativeCallback: direct,
                 )
               : await NativeHttpServer.bind(
                   '127.0.0.1',
                   0,
                   http2: true,
                   http3: false,
-                  nativeCallback: direct,
                 );
           addTearDown(() async {
             if (!release.isCompleted) release.complete();

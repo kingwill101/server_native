@@ -1,5 +1,14 @@
 part of 'server_boot.dart';
 
+@pragma('vm:prefer-inline')
+/// Reads a big-endian u32 from [buffer] at [offset].
+int _readUint32BigEndian(Uint8List buffer, int offset) {
+  return (buffer[offset] << 24) |
+      (buffer[offset + 1] << 16) |
+      (buffer[offset + 2] << 8) |
+      buffer[offset + 3];
+}
+
 /// Non-owning byte range into a payload.
 final class _ByteSlice {
   const _ByteSlice(this.start, this.end);
@@ -35,7 +44,7 @@ final class _DirectPayloadRequestView {
     }
     final frameType = payload[1];
     final tokenized = frameType == _bridgeRequestFrameTypeTokenized;
-    if (frameType != _bridgeRequestFrameTypeLegacy && !tokenized) {
+    if (!tokenized) {
       throw FormatException('invalid bridge request frame type: $frameType');
     }
 

@@ -1,6 +1,6 @@
 name: server_native
 description: Zig-backed transport boot APIs for Dart HTTP servers.
-version: 1.0.0-dev.1
+version: 1.0.0-dev.2
 false_secrets:
   - zig/src/testdata/*.pem
   - example/http2/key.pem
@@ -19,22 +19,23 @@ topics:
 funding:
   - https://www.buymeacoffee.com/kingwill101
 
-executables:
-  setup:
-
 environment:
   sdk: ^3.13.0
 
 dependencies:
-  code_assets: ^2.0.0
   contextual: ^2.2.0
   ffi: ^2.1.4
-  hooks: ^2.2.0
-  native_prebuilt: ^0.5.0
+  native_prebuilt: ^0.6.1
   json_annotation: ^4.10.0
-  native_toolchain_zig: ^0.2.0
+
+# server_testing 0.4.0 pins artisanal ^0.5.0 while native_prebuilt 0.6.x
+# needs ^0.6.2; dev-only override (not propagated to consumers).
+dependency_overrides:
+  artisanal: ^0.6.2
 
 dev_dependencies:
+  server_testing: ^0.4.0
+  property_testing: ^0.3.2+1
   http2: ^2.3.1
   ffigen: ^20.1.1
   lints: ^6.0.0
