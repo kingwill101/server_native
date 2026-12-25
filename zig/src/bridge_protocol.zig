@@ -103,6 +103,8 @@ pub fn frameType(payload: []const u8) Error!FrameType {
         12 => .response_tokenized,
         13 => .request_start_tokenized,
         14 => .response_start_tokenized,
+        15 => .detach,
+        16 => .detached_ready,
         else => error.UnexpectedFrameType,
     };
 }
@@ -613,11 +615,18 @@ test "chunk frame types round trip binary and empty bodies" {
 }
 
 test "frame type decoder covers every tag and rejects unknown tags" {
+    for (std.enums.values(FrameType)) |kind| {
+        const bytes = [_]u8{ protocol_version, @intFromEnum(kind) };
+        try std.testing.expectEqual(kind, try frameType(&bytes));
+    }
     for (0..256) |tag| {
+        var known = false;
+        for (std.enums.values(FrameType)) |kind| {
+            if (@intFromEnum(kind) == tag) known = true;
+        }
+        if (known) continue;
         const bytes = [_]u8{ protocol_version, @intCast(tag) };
-        if (tag >= 1 and tag <= 14) {
-            try std.testing.expectEqual(@as(u8, @intCast(tag)), @intFromEnum(try frameType(&bytes)));
-        } else try std.testing.expectError(error.UnexpectedFrameType, frameType(&bytes));
+        try std.testing.expectError(error.UnexpectedFrameType, frameType(&bytes));
     }
     for ([_][]const u8{ "", &.{protocol_version} }) |bytes|
         try std.testing.expectError(error.TruncatedPayload, frameType(bytes));
