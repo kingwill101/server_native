@@ -296,7 +296,6 @@ typedef _TickHeadParts = ({
   String authority,
   int version,
   bool persistentConnection,
-  BridgeConnectionInfo connectionInfo,
   Uri? uri,
 });
 
@@ -327,6 +326,52 @@ bool _tickBytesEqual(Uint8List a, Uint8List b) {
     if (a[i] != b[i]) return false;
   }
   return true;
+}
+
+/// Connection info for one tick exchange, from the remote/local
+/// addresses the reactor captured at admit time (getpeername/
+/// getsockname). Built fresh per exchange: it is per-connection state,
+/// so it must not ride the per-slot head memo. Expiry is armed here and
+/// driven by the exchange handler when the connection closes.
+BridgeConnectionInfo _tickConnectionInfo(TickExchangeView view) {
+  final remotePort = (view.bits >> TickBits.remotePort) & 0xffff;
+  final localPort = (view.bits >> TickBits.localPort) & 0xffff;
+  final addrData = ByteData(16)
+    ..setUint64(0, view.remoteAddrLow, Endian.little)
+    ..setUint64(8, view.remoteAddrHigh, Endian.little);
+  final raw = addrData.buffer.asUint8List();
+  final v6 = ((view.bits >> TickBits.remoteV6) & 1) != 0;
+  final InternetAddress remoteAddress;
+  if (v6 &&
+      raw[0] == 0 &&
+      raw[1] == 0 &&
+      raw[2] == 0 &&
+      raw[3] == 0 &&
+      raw[4] == 0 &&
+      raw[5] == 0 &&
+      raw[6] == 0 &&
+      raw[7] == 0 &&
+      raw[8] == 0 &&
+      raw[9] == 0 &&
+      raw[10] == 0xff &&
+      raw[11] == 0xff) {
+    // IPv4-mapped IPv6 peer: report the IPv4 address.
+    remoteAddress = InternetAddress.fromRawAddress(
+      Uint8List.fromList(raw.sublist(12, 16)),
+    );
+  } else if (v6) {
+    remoteAddress = InternetAddress.fromRawAddress(Uint8List.fromList(raw));
+  } else {
+    remoteAddress = InternetAddress.fromRawAddress(
+      Uint8List.fromList(raw.sublist(0, 4)),
+    );
+  }
+  return BridgeConnectionInfo(
+    remoteAddress: remoteAddress,
+    remotePort: remotePort,
+    localPort: localPort,
+    expireOnClose: true,
+  );
 }
 
 /// Head fields of a tick view, copied out synchronously.
@@ -427,7 +472,6 @@ _TickHeadParts _tickViewParts(TickExchangeView view) {
     authority: authority,
     version: version,
     persistentConnection: hasClose ? false : hasKeepAlive || version != 0,
-    connectionInfo: BridgeConnectionInfo.fromAuthority(authority),
     uri: uri,
   );
   if (head.length <= 512) {
@@ -861,6 +905,7 @@ Future<void> _handleTickHttpExchange(
   final keepAlive = ((view.bits >> TickBits.keepAlive) & 1) != 0;
   final http10 = ((view.bits >> TickBits.version) & 0xff) == 0;
   final parts = _tickViewParts(view);
+  final connectionInfo = _tickConnectionInfo(view);
   final frame = BridgeRequestFrame(
     method: parts.method,
     scheme: 'http',
@@ -871,7 +916,7 @@ Future<void> _handleTickHttpExchange(
     headers: parts.headers,
     bodyBytes: Uint8List(0),
     persistentConnection: parts.persistentConnection,
-    connectionInfo: parts.connectionInfo,
+    connectionInfo: connectionInfo,
     uri: parts.uri,
   );
 
@@ -889,6 +934,10 @@ Future<void> _handleTickHttpExchange(
   final feedDone = Completer<void>();
   var responseStartSent = false;
   var detachedForwardingStarted = false;
+  // Expiry follows dart:io: info first read after the connection closes
+  // throws. A keep-alive exchange leaves the socket open, so only
+  // exchanges that close expire (detached tunnels never do here).
+  var connectionWillClose = !keepAlive;
 
   void startDetachedForwardingIfNeeded() {
     if (!responseStartSent || detachedForwardingStarted) return;
@@ -1018,6 +1067,7 @@ Future<void> _handleTickHttpExchange(
             suppressBody: _tickSuppressBody(viewPtr, responseFrame.status),
             http3Port: http3Port,
           );
+          if (!head.effectiveKeepAlive) connectionWillClose = true;
           proxy.respondTickStart(
             viewPtr,
             head.wire,
@@ -1078,6 +1128,7 @@ Future<void> _handleTickHttpExchange(
           http3Port: http3Port,
         );
         proxy.respondTickReactor(viewPtr, serialized.wire, true);
+        connectionWillClose = true;
       }
     } else if (!proxy.isClosed) {
       // Response already started: abort (flush + close) like the
@@ -1085,6 +1136,7 @@ Future<void> _handleTickHttpExchange(
       // strand clients awaiting bytes (e.g. a short content-length
       // body) that will never arrive.
       proxy.abortTick(viewPtr);
+      connectionWillClose = true;
     }
   } finally {
     await bodySub.cancel();
@@ -1094,6 +1146,9 @@ Future<void> _handleTickHttpExchange(
       try {
         await detached.close();
       } catch (_) {}
+    }
+    if (connectionWillClose && state.detachedSocket == null) {
+      connectionInfo.expire();
     }
   }
 }
