@@ -50,9 +50,13 @@ echo "[http_arena] syncing server-native entry + package"
 ENTRY_DST="$ARENA_DIR/frameworks/server-native"
 rm -rf "$ENTRY_DST"
 mkdir -p "$ENTRY_DST/server_native"
-cp "$ENTRY_SRC"/benchmark_http_server.dart "$ENTRY_SRC"/pubspec.yaml \
+cp "$ENTRY_SRC"/benchmark_http_server.dart \
    "$ENTRY_SRC"/meta.json "$ENTRY_SRC"/Dockerfile "$ENTRY_SRC"/entrypoint.sh \
    "$ENTRY_DST"/
+# The checked-in manifest points back to the repository root for local
+# analysis. The arena build context stages this package under server_native/.
+sed 's#path: ../../../../#path: server_native#' \
+  "$ENTRY_SRC/pubspec.yaml" > "$ENTRY_DST/pubspec.yaml"
 chmod +x "$ENTRY_DST/entrypoint.sh"
 # Runtime files only: the prebuilt lib in binary/ is what the hook bundles;
 # zig/zig-pkg and caches are build-machine state and stay out.

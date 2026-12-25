@@ -398,7 +398,7 @@ test "FFI nullable lifecycle and response arguments fail without touching output
 
 test "FFI queue rejects invalid capacity and malformed descriptors without queuing" {
     try std.testing.expect(server_native_zig_queue_create(0) == null);
-    try std.testing.expect(server_native_zig_queue_create(257) == null);
+    try std.testing.expect(server_native_zig_queue_create(@import("event_queue.zig").max_queue_slots + 1) == null);
     const handle = server_native_zig_queue_create(1) orelse return error.OutOfMemory;
     defer server_native_zig_queue_destroy(handle);
     const malformed = [_]u8{255} ** 28;

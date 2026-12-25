@@ -106,6 +106,17 @@ pub const Reactor = struct {
     pub fn destroy(self: *Reactor) void {
         self.accepting.store(false, .release);
         self.waiter.stop();
+        // unregisterReactor runs before destroy, so no producer can submit
+        // after this drain starts and the queue is stable. Submitted sockets
+        // have already incremented both counters even though they have not
+        // acquired a connection slot yet.
+        while (self.incoming.pop()) |node| {
+            const incoming: *Incoming = @fieldParentPtr("node", node);
+            self.server.closeConnection(&incoming.connection);
+            _ = self.server.active_connections.fetchSub(1, .acq_rel);
+            _ = self.connections.fetchSub(1, .monotonic);
+            self.allocator.destroy(incoming);
+        }
         var i: usize = 0;
         while (i < self.conns.items.len) : (i += 1) {
             if (self.conns.items[i]) |conn| self.closeConnMode(conn, true);
@@ -635,6 +646,31 @@ pub const Reactor = struct {
         // more round so Dart's pull drains them (final replies such
         // as WebSocket close echoes arrive together with peer FIN).
         if (!force and conn_mod.hasUnreadDetach(conn)) return;
+        // A close-after response which has drained its output is complete:
+        // unlike a peer-close while Dart still owns the view, it can release
+        // the inflight count and slot immediately. Detached tunnels are
+        // excluded: Dart may still call respond/readChunk for the tunnel
+        // after respondEnd, so they keep the dead-retention behavior below.
+        // Already-dead conns were torn down by that path and must not be
+        // freed a second time here.
+        if (!force and conn.close_after and conn.resp_finished and !conn.resp_detach and !conn.dead) {
+            if (conn.inflight_counted) {
+                conn.inflight_counted = false;
+                self.inflight -= 1;
+            }
+            self.unlinkReady(conn);
+            self.unlinkDirty(conn);
+            conn.scheduled = std.math.maxInt(i64);
+            var ev: c.epoll_event = undefined;
+            _ = c.epoll_ctl(self.epoll_fd, c.EPOLL_CTL_DEL, conn.fd, &ev);
+            conn.deinit(self.allocator);
+            self.server.closeConnection(&conn.connection);
+            _ = self.server.active_connections.fetchSub(1, .acq_rel);
+            _ = self.connections.fetchSub(1, .monotonic);
+            self.freeSlot(conn.slot);
+            self.allocator.destroy(conn);
+            return;
+        }
         if (conn.inflight_counted and !force) {
             // The handler still owns this exchange's view: close the
             // fd now, but keep the struct (slot held) until the handler

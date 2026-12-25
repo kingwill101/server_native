@@ -39,8 +39,8 @@ this setup before the first tag-triggered publish.
 5. Tag the merged release commit and push the tag. For this prerelease:
 
    ```sh
-   git tag server_native-v1.0.0-dev.1 <merged-release-commit>
-   git push origin server_native-v1.0.0-dev.1
+   git tag server_native-v1.0.0-dev.2 <merged-release-commit>
+   git push origin server_native-v1.0.0-dev.2
    ```
 
 **Pushing the package tag publishes to pub.dev.** Firehose checks that the tag,

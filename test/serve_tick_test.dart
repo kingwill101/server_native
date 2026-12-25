@@ -1,4 +1,6 @@
 @TestOn('vm')
+library;
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -15,23 +17,33 @@ void main() {
   setUpAll(() async {
     process = await Process.start(
       Platform.resolvedExecutable,
-      const ['test/fixtures/tick_server.dart'],
+      const ['run', 'test/fixtures/tick_server.dart'],
       // The former SERVER_NATIVE_TICK opt-out env var is ignored;
       // setting it to '0' proves there is no queued fallback anymore.
       environment: const {'SERVER_NATIVE_TICK': '0'},
       workingDirectory: Directory.current.path,
     );
-    final ready = process.stdout
+    addTearDown(() async {
+      process.kill(ProcessSignal.sigterm);
+      await process.exitCode.timeout(
+        const Duration(seconds: 5),
+        onTimeout: () {
+          process.kill(ProcessSignal.sigkill);
+          return process.exitCode;
+        },
+      );
+    });
+    final stderr = process.stderr.transform(utf8.decoder).join();
+    const prefix = 'Server listening on http://127.0.0.1:';
+    final line = await process.stdout
         .transform(utf8.decoder)
         .transform(const LineSplitter())
-        .firstWhere((line) => line.startsWith('READY '))
+        .firstWhere((line) => line.startsWith(prefix), orElse: () => '')
         .timeout(const Duration(seconds: 60));
-    final line = await ready;
-    port = int.parse(line.substring('READY '.length));
-  });
-
-  tearDownAll(() {
-    process.kill(ProcessSignal.sigterm);
+    if (line.isEmpty) {
+      throw StateError('Tick fixture failed to start: ${await stderr}');
+    }
+    port = int.parse(line.substring(prefix.length).split(' ').first);
   });
 
   Future<_BufferedSocket> connect() async {

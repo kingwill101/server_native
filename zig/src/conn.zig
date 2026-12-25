@@ -575,24 +575,55 @@ fn readChunked(conn: *Conn, out_ptr: *?[*]const u8, out_len: *usize) ReadChunkRe
             conn.body_error = true;
             return .error_;
         }
-        conn.decoded_total += size;
-        conn.stream_pos = line_end + 2;
+        const after_line = line_end + 2;
         if (size == 0) {
-            if (conn.in.items.len - conn.stream_pos < 2) {
+            // Commit the terminal line and its final CRLF together so a
+            // partial read can resume at the same chunk-size line.
+            if (conn.in.items.len - after_line < 2) {
                 return if (conn.read_closed) .error_ else .would_block;
             }
-            if (!std.mem.eql(u8, conn.in.items[conn.stream_pos..][0..2], "\r\n")) {
+            if (!std.mem.eql(u8, conn.in.items[after_line..][0..2], "\r\n")) {
                 conn.body_error = true;
                 return .error_;
             }
-            conn.stream_pos += 2;
+            conn.stream_pos = after_line + 2;
             conn.chunk_done = true;
             conn.body_complete = true;
             conn.body_span = conn.stream_pos;
             return .end;
         }
+        conn.decoded_total += size;
+        conn.stream_pos = after_line;
         conn.chunk_left = size;
     }
+}
+
+test "streamed chunked body resumes a split terminal CRLF" {
+    const allocator = std.testing.allocator;
+    var conn: Conn = .{
+        .view = undefined,
+        .reactor = undefined,
+        .connection = undefined,
+        .fd = undefined,
+        .streamed = true,
+        .chunked = true,
+    };
+    defer conn.deinit(allocator);
+
+    var ptr: ?[*]const u8 = null;
+    var len: usize = 0;
+    try conn.in.appendSlice(allocator, "5\r\nhello\r\n0\r\n");
+    try std.testing.expectEqual(ReadChunkResult.chunk, readChunk(&conn, &ptr, &len));
+    try std.testing.expectEqualStrings("hello", ptr.?[0..len]);
+    try std.testing.expectEqual(ReadChunkResult.would_block, readChunk(&conn, &ptr, &len));
+    try conn.in.append(allocator, '\r');
+    try std.testing.expectEqual(ReadChunkResult.would_block, readChunk(&conn, &ptr, &len));
+
+    const next = "GET /next HTTP/1.1\r\nHost: x\r\n\r\n";
+    try conn.in.appendSlice(allocator, "\n" ++ next);
+    try std.testing.expectEqual(ReadChunkResult.end, readChunk(&conn, &ptr, &len));
+    try std.testing.expect(conn.body_complete);
+    try std.testing.expectEqualStrings(next, conn.in.items[conn.body_span..]);
 }
 
 /// Raw body bytes buffered past what Dart has consumed; the reactor

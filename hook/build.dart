@@ -15,11 +15,13 @@ Future<void> main(List<String> args) => nativePrebuiltBuild(
     input.packageRoot.resolve('zig/build.zig.zon'),
     input.packageRoot.resolve('zig/protocol_dependencies.zig'),
     input.packageRoot.resolve('zig/protocol_sources.zig'),
-    ...Directory.fromUri(
-      input.packageRoot.resolve('zig/src/'),
-    ).listSync(recursive: true).whereType<File>().map((file) => file.uri),
-    ...Directory.fromUri(
-      input.packageRoot.resolve('zig/include/'),
-    ).listSync(recursive: true).whereType<File>().map((file) => file.uri),
+    ...Directory.fromUri(input.packageRoot.resolve('zig/src/'))
+        .listSync(recursive: true)
+        .whereType<File>()
+        .map((file) => file.uri),
+    ...Directory.fromUri(input.packageRoot.resolve('zig/include/'))
+        .listSync(recursive: true)
+        .whereType<File>()
+        .map((file) => file.uri),
   ],
 );
