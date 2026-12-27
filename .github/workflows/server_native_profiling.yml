@@ -95,13 +95,11 @@ jobs:
       - name: Start profile server
         run: |
           mkdir -p profiling-out
-          # Compile to kernel first: direct `dart file.dart` execution
-          # skips build hooks, so the native asset never resolves and the
-          # isolate pauses on an exception at startup. Kernel compilation
-          # runs the hooks and embeds the asset reference; the VM then
-          # runs the .dill under --observe.
-          dart compile kernel example/devtools_profile_server.dart -o profiling-out/profile-server.dill
-          dart --observe=0/127.0.0.1 profiling-out/profile-server.dill --mode="$MODE" --host=127.0.0.1 --port="$PORT" > profiling-out/server.log 2>&1 &
+          # `dart run` executes build hooks so the native asset resolves
+          # (direct file execution skips hooks; a compiled .dill loses
+          # the asset manifest at runtime). --observe before `run` is
+          # forwarded to the server VM.
+          dart --observe=0/127.0.0.1 run example/devtools_profile_server.dart --mode="$MODE" --host=127.0.0.1 --port="$PORT" > profiling-out/server.log 2>&1 &
           echo $! > profiling-out/server.pid
           for _ in $(seq 1 90); do
             if grep -q 'VM service is listening' profiling-out/server.log; then
@@ -121,6 +119,10 @@ jobs:
           done
           curl -fsS "http://127.0.0.1:$PORT/health"
           echo
+          # `dart run` forks: resolve the actual server pid (the listening
+          # socket owner) for perf attachment.
+          ss -ltnp 2>/dev/null | grep ":$PORT " | grep -oE 'pid=[0-9]+' | head -1 | cut -d= -f2 > profiling-out/server-real.pid || true
+          test -s profiling-out/server-real.pid || cp profiling-out/server.pid profiling-out/server-real.pid
 
       - name: Diagnose profile server startup
         if: always()
@@ -177,7 +179,7 @@ jobs:
         run: |
           # shellcheck disable=SC2024 # log redirects intentionally stay runner-owned
           if [ -n "${PERF:-}" ] && [ -x "$PERF" ]; then
-            sudo "$PERF" record -g --call-graph dwarf -o profiling-out/perf.data -p "$(cat profiling-out/server.pid)" > profiling-out/perf-record.log 2>&1 &
+            sudo "$PERF" record -g --call-graph dwarf -o profiling-out/perf.data -p "$(cat profiling-out/server-real.pid 2>/dev/null || cat profiling-out/server.pid)" > profiling-out/perf-record.log 2>&1 &
             echo $! > profiling-out/perf.pid
             sleep 2
           else
