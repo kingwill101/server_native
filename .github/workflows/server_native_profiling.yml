@@ -199,6 +199,7 @@ jobs:
         run: |
           # shellcheck disable=SC2024 # log redirects intentionally stay runner-owned
           if [ -f profiling-out/perf.data ] && [ -n "${PERF:-}" ] && [ -x "$PERF" ]; then
+            sudo chmod 644 profiling-out/perf.data || true
             sudo "$PERF" report -i profiling-out/perf.data --stdio > profiling-out/perf-report.txt 2>&1 || true
             sudo "$PERF" script -i profiling-out/perf.data > profiling-out/perf-script.txt 2>&1 || true
             python3 tool/perf_fold.py profiling-out/perf-script.txt > profiling-out/folded-stacks.txt || true
