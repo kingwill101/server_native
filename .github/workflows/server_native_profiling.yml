@@ -122,6 +122,32 @@ jobs:
           curl -fsS "http://127.0.0.1:$PORT/health"
           echo
 
+      - name: Diagnose profile server startup
+        if: always()
+        continue-on-error: true
+        run: |
+          cat > profiling-out/diag.dart <<'DART'
+          import 'dart:io';
+          import 'package:vm_service/vm_service.dart';
+          import 'package:vm_service/vm_service_io.dart';
+          Future<void> main(List<String> args) async {
+            final service = await vmServiceConnectUri(args.first);
+            final vm = await service.getVM();
+            final iso = await service.getIsolate(vm.isolates!.first.id!);
+            final ev = iso.pauseEvent;
+            stdout.writeln('DIAG kind=${ev?.kind} exception=${ev?.exception}');
+            stdout.writeln('DIAG topFrame=${ev?.topFrame?.function.name}');
+            if (ev?.kind == 'PauseException') {
+              await service.resume(iso.id!);
+              await Future<void>.delayed(const Duration(seconds: 2));
+            }
+            await service.dispose();
+          }
+          DART
+          dart --packages="$PWD/.dart_tool/package_config.json" profiling-out/diag.dart "$WS_URI" >> profiling-out/server.log 2>&1 || true
+          sleep 2
+          tail -30 profiling-out/server.log || true
+
       - name: Warm up
         run: |
           dart run tool/profile_load.dart --port="$PORT" --path="$ENDPOINT" --duration=3s --connections="$CONNECTIONS" | tee profiling-out/warmup-load.json

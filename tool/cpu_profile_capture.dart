@@ -13,7 +13,7 @@ import 'package:vm_service/vm_service_io.dart';
 ///     --mode=direct --port=18080 &
 ///   # drive load against the server, then:
 ///   dart run tool/cpu_profile_capture.dart \
-///     --uri=ws://127.0.0.1:<port>/<token>/ws --duration=20s
+///     `--uri=ws://127.0.0.1:<port>/<token>/ws` --duration=20s
 ///
 /// Samples are cleared at connect, collected for `--duration`, and
 /// aggregated into `cpu-profile.txt` / `cpu-profile.json` (plus the raw
