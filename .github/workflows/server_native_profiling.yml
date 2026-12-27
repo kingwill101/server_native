@@ -136,7 +136,7 @@ jobs:
             final iso = await service.getIsolate(vm.isolates!.first.id!);
             final ev = iso.pauseEvent;
             stdout.writeln('DIAG kind=${ev?.kind} exception=${ev?.exception}');
-            stdout.writeln('DIAG topFrame=${ev?.topFrame?.function.name}');
+            stdout.writeln('DIAG topFrame=${ev?.topFrame?.function?.name}');
             if (ev?.kind == 'PauseException') {
               await service.resume(iso.id!);
               await Future<void>.delayed(const Duration(seconds: 2));
