@@ -95,7 +95,13 @@ jobs:
       - name: Start profile server
         run: |
           mkdir -p profiling-out
-          dart --observe=0/127.0.0.1 example/devtools_profile_server.dart --mode="$MODE" --host=127.0.0.1 --port="$PORT" > profiling-out/server.log 2>&1 &
+          # Compile to kernel first: direct `dart file.dart` execution
+          # skips build hooks, so the native asset never resolves and the
+          # isolate pauses on an exception at startup. Kernel compilation
+          # runs the hooks and embeds the asset reference; the VM then
+          # runs the .dill under --observe.
+          dart compile kernel example/devtools_profile_server.dart -o profiling-out/profile-server.dill
+          dart --observe=0/127.0.0.1 profiling-out/profile-server.dill --mode="$MODE" --host=127.0.0.1 --port="$PORT" > profiling-out/server.log 2>&1 &
           echo $! > profiling-out/server.pid
           for _ in $(seq 1 90); do
             if grep -q 'VM service is listening' profiling-out/server.log; then
