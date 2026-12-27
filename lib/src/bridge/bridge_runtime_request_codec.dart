@@ -15,9 +15,15 @@ final class BridgeRequestFrame {
     required this.protocol,
     required List<MapEntry<String, String>> headers,
     required this.bodyBytes,
+    bool? persistentConnection,
+    BridgeConnectionInfo? connectionInfo,
+    Uri? uri,
   }) : _headers = headers,
        _headerNames = null,
-       _headerValues = null;
+       _headerValues = null,
+       _persistentConnection = persistentConnection,
+       _connectionInfo = connectionInfo,
+       _uri = uri;
 
   BridgeRequestFrame._decoded({
     required this.method,
@@ -31,7 +37,10 @@ final class BridgeRequestFrame {
     required this.bodyBytes,
   }) : _headers = null,
        _headerNames = headerNames,
-       _headerValues = headerValues;
+       _headerValues = headerValues,
+       _persistentConnection = null,
+       _connectionInfo = null,
+       _uri = null;
 
   final String method;
   final String scheme;
@@ -43,6 +52,19 @@ final class BridgeRequestFrame {
   List<MapEntry<String, String>>? _headers;
   final List<String>? _headerNames;
   final List<String>? _headerValues;
+  final bool? _persistentConnection;
+  final BridgeConnectionInfo? _connectionInfo;
+  final Uri? _uri;
+
+  /// Precomputed persistent-connection derivation; null means derive
+  /// from protocol and Connection headers on demand.
+  bool? get persistentConnection => _persistentConnection;
+
+  /// Precomputed connection info; null means build on demand.
+  BridgeConnectionInfo? get connectionInfo => _connectionInfo;
+
+  /// Precomputed request URI; null means parse on demand.
+  Uri? get precomputedUri => _uri;
 
   /// Materialized request headers in decode order.
   List<MapEntry<String, String>> get headers =>
@@ -137,11 +159,7 @@ final class BridgeRequestFrame {
     writer.writeString(protocol);
     writer.writeUint32(headerCount);
     for (var i = 0; i < headerCount; i++) {
-      _writeHeaderName(
-        writer,
-        headerNameAt(i),
-        tokenized: _encodeTokenizedHeaderFrameTypes,
-      );
+      _writeHeaderName(writer, headerNameAt(i), tokenized: true);
       writer.writeString(headerValueAt(i));
     }
     writer.writeBytes(bodyBytes);
@@ -202,11 +220,7 @@ final class BridgeRequestFrame {
     writer.writeString(protocol);
     writer.writeUint32(headerCount);
     for (var i = 0; i < headerCount; i++) {
-      _writeHeaderName(
-        writer,
-        headerNameAt(i),
-        tokenized: _encodeTokenizedHeaderFrameTypes,
-      );
+      _writeHeaderName(writer, headerNameAt(i), tokenized: true);
       writer.writeString(headerValueAt(i));
     }
     return writer.takeBytes();

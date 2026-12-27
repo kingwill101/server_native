@@ -5,3 +5,4 @@ zig/zig-out/
 zig/zig-pkg/
 .prebuilt/
 pubspec_overrides.yaml
+.http-arena/

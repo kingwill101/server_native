@@ -4,12 +4,8 @@ pub const protocol_version: u8 = 1;
 pub const max_frame_bytes: usize = 64 * 1024 * 1024;
 
 pub const FrameType = enum(u8) {
-    request = 1,
-    response = 2,
-    request_start = 3,
     request_chunk = 4,
     request_end = 5,
-    response_start = 6,
     response_chunk = 7,
     response_end = 8,
     tunnel_chunk = 9,
@@ -97,12 +93,8 @@ pub fn frameType(payload: []const u8) Error!FrameType {
     if (payload.len < 2) return error.TruncatedPayload;
     if (payload[0] != protocol_version) return error.UnsupportedVersion;
     return switch (payload[1]) {
-        1 => .request,
-        2 => .response,
-        3 => .request_start,
         4 => .request_chunk,
         5 => .request_end,
-        6 => .response_start,
         7 => .response_chunk,
         8 => .response_end,
         9 => .tunnel_chunk,
@@ -111,6 +103,8 @@ pub fn frameType(payload: []const u8) Error!FrameType {
         12 => .response_tokenized,
         13 => .request_start_tokenized,
         14 => .response_start_tokenized,
+        15 => .detach,
+        16 => .detached_ready,
         else => error.UnexpectedFrameType,
     };
 }
@@ -621,11 +615,18 @@ test "chunk frame types round trip binary and empty bodies" {
 }
 
 test "frame type decoder covers every tag and rejects unknown tags" {
+    for (std.enums.values(FrameType)) |kind| {
+        const bytes = [_]u8{ protocol_version, @intFromEnum(kind) };
+        try std.testing.expectEqual(kind, try frameType(&bytes));
+    }
     for (0..256) |tag| {
+        var known = false;
+        for (std.enums.values(FrameType)) |kind| {
+            if (@intFromEnum(kind) == tag) known = true;
+        }
+        if (known) continue;
         const bytes = [_]u8{ protocol_version, @intCast(tag) };
-        if (tag >= 1 and tag <= 14) {
-            try std.testing.expectEqual(@as(u8, @intCast(tag)), @intFromEnum(try frameType(&bytes)));
-        } else try std.testing.expectError(error.UnexpectedFrameType, frameType(&bytes));
+        try std.testing.expectError(error.UnexpectedFrameType, frameType(&bytes));
     }
     for ([_][]const u8{ "", &.{protocol_version} }) |bytes|
         try std.testing.expectError(error.TruncatedPayload, frameType(bytes));

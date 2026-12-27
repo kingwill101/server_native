@@ -11,7 +11,6 @@ Future<void> main() async {
       InternetAddress.loopbackIPv4,
       0,
       http3: false,
-      nativeCallback: direct,
     );
     final client = HttpClient();
     server.listen((request) async {

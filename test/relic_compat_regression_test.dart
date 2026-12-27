@@ -24,7 +24,6 @@ Future<HttpServer> _bindHttpServer(_Backend backend) {
         InternetAddress.loopbackIPv4,
         0,
         http3: false,
-        nativeCallback: true,
       );
   }
 }

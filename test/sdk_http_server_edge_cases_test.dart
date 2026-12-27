@@ -11,12 +11,7 @@ enum _Mode { dartIo, direct, bridge }
 
 Future<HttpServer> _bind(_Mode mode) => mode == _Mode.dartIo
     ? HttpServer.bind(InternetAddress.loopbackIPv4, 0)
-    : NativeHttpServer.bind(
-        InternetAddress.loopbackIPv4,
-        0,
-        http3: false,
-        nativeCallback: mode == _Mode.direct,
-      );
+    : NativeHttpServer.bind(InternetAddress.loopbackIPv4, 0, http3: false);
 
 Future<String> _wire(
   HttpServer server,

@@ -1,0 +1,27 @@
+# Bundled-binaries manifest (native_prebuilt 0.6): the compiled Zig
+# libraries ship inside the pub package under binary/<target>/ instead
+# of being fetched from GitHub releases. Build them with:
+#   dart run native_prebuilt bundle
+schema: 2
+package: server_native
+asset_name: src/zig_ffi.g.dart
+library_stem: server_native_zig
+source: {type: local, paths: ['.']}
+artifacts:
+  - linux-x64
+  - linux-arm64
+build:
+  recipes:
+    - target: {}
+      steps:
+        - id: compile
+          type: command
+          working_directory: zig
+          commands:
+            - [zig, build, "-Dtarget={{ target.zig_target }}", "-Doptimize=ReleaseFast", "-Dstrip=true"]
+        - id: export
+          type: export_artifact
+          needs: [compile]
+          artifact: server_native_zig
+          kind: dynamic_library
+          primary: "zig-out/lib/libserver_native_zig.so"

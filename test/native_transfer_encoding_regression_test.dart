@@ -62,12 +62,7 @@ _runDartIoTransferEncodingProbe(String transferEncodingValue) {
 Future<(int statusCode, List<String>? transferEncoding)?>
 _runNativeTransferEncodingProbe(String transferEncodingValue) {
   return _runTransferEncodingProbe(
-    () => NativeHttpServer.bind(
-      InternetAddress.loopbackIPv4,
-      0,
-      http3: false,
-      nativeCallback: true,
-    ),
+    () => NativeHttpServer.bind(InternetAddress.loopbackIPv4, 0, http3: false),
     transferEncodingValue,
   );
 }

@@ -1,0 +1,23 @@
+{
+  "display_name": "server-native",
+  "language": "Dart",
+  "engine": "server_native",
+  "type": "experimental",
+  "description": "server_native (Zig native HTTP/1.1-3 server behind dart:ffi) HttpArena entry: direct FFI-callback mode, one process per core sharing the port via SO_REUSEPORT.",
+  "repo": "https://pub.dev/packages/server_native",
+  "enabled": true,
+  "completeness": {
+    "routing": true,
+    "middleware": false,
+    "request": true,
+    "response": true
+  },
+  "spec": [
+    "h1"
+  ],
+  "tests": [
+    "baseline",
+    "limited-conn",
+    "json-comp"
+  ]
+}

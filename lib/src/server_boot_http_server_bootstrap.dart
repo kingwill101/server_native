@@ -34,7 +34,6 @@ Future<NativeHttpServer> _nativeHttpServerBind(
   required bool shared,
   required bool http2,
   required bool http3,
-  required bool nativeCallback,
   Future<void>? shutdownSignal,
 }) async {
   final normalizedAddress = _normalizeBindHost(address, 'address');
@@ -46,7 +45,6 @@ Future<NativeHttpServer> _nativeHttpServerBind(
       shared: shared,
       http2: http2,
       http3: http3,
-      nativeCallback: nativeCallback,
       shutdownSignal: shutdownSignal,
     );
   }
@@ -62,7 +60,6 @@ Future<NativeHttpServer> _nativeHttpServerBind(
       shared: shared,
       http2: http2,
       http3: http3,
-      nativeCallback: nativeCallback,
       shutdownSignal: shutdownSignal,
     );
   }
@@ -77,7 +74,6 @@ Future<NativeHttpServer> _nativeHttpServerBind(
     shared: shared,
     http2: http2,
     http3: http3,
-    nativeCallback: nativeCallback,
     shutdownSignal: shutdownSignal,
   );
 }
@@ -90,7 +86,6 @@ Future<NativeHttpServer> _nativeHttpServerLoopback(
   required bool shared,
   required bool http2,
   required bool http3,
-  required bool nativeCallback,
   Future<void>? shutdownSignal,
 }) async {
   return _startNativeLoopbackHttpServer(
@@ -102,7 +97,6 @@ Future<NativeHttpServer> _nativeHttpServerLoopback(
     shared: shared,
     http2: http2,
     http3: http3,
-    nativeCallback: nativeCallback,
     shutdownSignal: shutdownSignal,
   );
 }
@@ -120,7 +114,6 @@ Future<NativeHttpServer> _nativeHttpServerBindSecure(
   required bool shared,
   required bool http2,
   required bool http3,
-  required bool nativeCallback,
   Future<void>? shutdownSignal,
 }) async {
   final normalizedAddress = _normalizeBindHost(address, 'address');
@@ -136,7 +129,6 @@ Future<NativeHttpServer> _nativeHttpServerBindSecure(
       shared: shared,
       http2: http2,
       http3: http3,
-      nativeCallback: nativeCallback,
       shutdownSignal: shutdownSignal,
     );
   }
@@ -155,7 +147,6 @@ Future<NativeHttpServer> _nativeHttpServerBindSecure(
       shared: shared,
       http2: http2,
       http3: http3,
-      nativeCallback: nativeCallback,
       shutdownSignal: shutdownSignal,
     );
   }
@@ -173,7 +164,6 @@ Future<NativeHttpServer> _nativeHttpServerBindSecure(
     shared: shared,
     http2: http2,
     http3: http3,
-    nativeCallback: nativeCallback,
     shutdownSignal: shutdownSignal,
   );
 }
@@ -190,7 +180,6 @@ Future<NativeHttpServer> _nativeHttpServerLoopbackSecure(
   required bool shared,
   required bool http2,
   required bool http3,
-  required bool nativeCallback,
   Future<void>? shutdownSignal,
 }) async {
   return _startNativeLoopbackHttpServer(
@@ -205,7 +194,6 @@ Future<NativeHttpServer> _nativeHttpServerLoopbackSecure(
     shared: shared,
     http2: http2,
     http3: http3,
-    nativeCallback: nativeCallback,
     shutdownSignal: shutdownSignal,
   );
 }
@@ -229,7 +217,6 @@ Future<NativeHttpServer> _startNativeLoopbackHttpServer({
   required bool shared,
   required bool http2,
   required bool http3,
-  required bool nativeCallback,
   Future<void>? shutdownSignal,
 }) async {
   final supportsV4 = await _supportsIPv4;
@@ -252,7 +239,6 @@ Future<NativeHttpServer> _startNativeLoopbackHttpServer({
         shared: shared,
         http2: http2,
         http3: http3,
-        nativeCallback: nativeCallback,
         shutdownSignal: shutdownSignal,
       );
     } catch (error) {
@@ -283,7 +269,6 @@ Future<NativeHttpServer> _startNativeHttpServer({
   required bool shared,
   required bool http2,
   required bool http3,
-  required bool nativeCallback,
   Future<void>? shutdownSignal,
 }) async {
   if (binds.isEmpty) {
@@ -336,16 +321,12 @@ Future<NativeHttpServer> _startNativeHttpServer({
         requestClientCertificate: requestClientCertificate,
         http2: http2,
         http3: http3,
-        nativeDirectCallback: nativeCallback,
         shutdownSignal: internalShutdown.future,
         tlsCertPath: certificatePath,
         tlsKeyPath: keyPath,
         tlsCertPassword: certificatePassword,
         installSignalHandlers: false,
         connectionCounters: connectionCounters,
-        idleTimeoutProvider: () => server.idleTimeout,
-        handleFrame: (frame) async =>
-            _BridgeHandleFrameResult.frame(await runtime.handleFrame(frame)),
         handlePayload: (payload) async => _BridgeHandleFrameResult.frame(
           await runtime.handleFrame(BridgeRequestFrame.decodePayload(payload)),
         ),

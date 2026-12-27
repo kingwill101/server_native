@@ -104,7 +104,7 @@ void main() {
 
     test('rejects invalid queue capacities', () {
       expect(server_native_zig_queue_create(0), ffi.nullptr);
-      expect(server_native_zig_queue_create(257), ffi.nullptr);
+      expect(server_native_zig_queue_create(16385), ffi.nullptr);
     });
   });
 }

@@ -17,7 +17,6 @@ void main() {
             certificatePath: 'zig/src/testdata/tls-cert.pem',
             keyPath: 'zig/src/testdata/tls-key.pem',
             http3: true,
-            nativeCallback: direct,
           );
           final stopped = Completer<void>();
           var ticks = 0;

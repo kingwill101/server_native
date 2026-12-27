@@ -5,7 +5,9 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:routed_core/routed_core.dart';
 import 'package:server_native/server_native.dart';
-import 'package:test/test.dart';
+import 'package:server_testing/server_testing.dart';
+
+import 'support/native_request_handler.dart';
 
 final class _RunningFfiServer {
   _RunningFfiServer({
@@ -60,7 +62,6 @@ Future<bool> _supportsLoopbackIPv6() async {
 
 Future<_RunningFfiServer> _startServer(
   Engine engine, {
-  bool nativeCallback = false,
   bool http2 = true,
 }) async {
   final shutdown = Completer<void>();
@@ -72,7 +73,6 @@ Future<_RunningFfiServer> _startServer(
     echo: false,
     http2: http2,
     http3: false,
-    nativeCallback: nativeCallback,
     shutdownSignal: shutdown.future,
   );
 
@@ -88,7 +88,6 @@ Future<_RunningFfiServer> _startServer(
 
 Future<_RunningNativeMultiServer> _startMultiServer(
   Engine engine, {
-  bool nativeCallback = false,
   int listeners = 2,
 }) async {
   final shutdown = Completer<void>();
@@ -109,7 +108,6 @@ Future<_RunningNativeMultiServer> _startMultiServer(
     binds: binds,
     echo: false,
     http3: false,
-    nativeCallback: nativeCallback,
     shutdownSignal: shutdown.future,
   );
 
@@ -305,48 +303,33 @@ void main() {
     final engine = Engine()
       ..get('/ping', (ctx) async => ctx.json({'ok': true}));
 
-    final running = await _startServer(engine);
-    final uri = running.baseUri.replace(path: '/ping');
+    final client = TestClient(
+      ServeNativeRequestHandler(engine.handleRequest),
+      mode: TransportMode.ephemeralServer,
+    );
+    addTearDown(client.close);
 
-    final client = HttpClient();
-    try {
-      final req = await client.getUrl(uri);
-      final res = await req.close();
-      final body = await utf8.decodeStream(res);
-
-      expect(res.statusCode, HttpStatus.ok);
-      expect(jsonDecode(body), {'ok': true});
-    } finally {
-      client.close(force: true);
-    }
-
-    await _stopServer(running, engine);
+    final response = await client.get('/ping');
+    response
+      ..assertStatus(HttpStatus.ok)
+      ..assertJson((json) => json.where('ok', true));
   });
 
-  test(
-    'serveNative native callback mode proxies GET requests to routed engine handlers',
-    () async {
-      final engine = Engine()
-        ..get('/ping', (ctx) async => ctx.json({'ok': true}));
+  test('serveNative native callback mode proxies GET requests to routed engine handlers', () async {
+    final engine = Engine()
+      ..get('/ping', (ctx) async => ctx.json({'ok': true}));
 
-      final running = await _startServer(engine, nativeCallback: true);
-      final uri = running.baseUri.replace(path: '/ping');
+    final client = TestClient(
+      ServeNativeRequestHandler(engine.handleRequest),
+      mode: TransportMode.ephemeralServer,
+    );
+    addTearDown(client.close);
 
-      final client = HttpClient();
-      try {
-        final req = await client.getUrl(uri);
-        final res = await req.close();
-        final body = await utf8.decodeStream(res);
-
-        expect(res.statusCode, HttpStatus.ok);
-        expect(jsonDecode(body), {'ok': true});
-      } finally {
-        client.close(force: true);
-      }
-
-      await _stopServer(running, engine);
-    },
-  );
+    final response = await client.get('/ping');
+    response
+      ..assertStatus(HttpStatus.ok)
+      ..assertJson((json) => json.where('ok', true));
+  });
 
   test('serveNativeMulti proxies GET requests on each bind', () async {
     final engine = Engine()
@@ -376,7 +359,7 @@ void main() {
       final engine = Engine()
         ..get('/ping', (ctx) async => ctx.json({'ok': true}));
 
-      final running = await _startMultiServer(engine, nativeCallback: true);
+      final running = await _startMultiServer(engine);
       final client = HttpClient();
       try {
         for (final baseUri in running.baseUris) {
@@ -535,30 +518,18 @@ void main() {
         return ctx.response;
       });
 
-    final running = await _startServer(engine);
-    final uri = running.baseUri.replace(path: '/cookies');
+    final client = TestClient(
+      ServeNativeRequestHandler(engine.handleRequest),
+      mode: TransportMode.ephemeralServer,
+    );
+    addTearDown(client.close);
 
-    final client = HttpClient();
-    try {
-      final req = await client.getUrl(uri);
-      final res = await req.close();
-      await res.drain<void>();
-
-      final setCookieValues = res.headers[HttpHeaders.setCookieHeader] ?? [];
-      expect(setCookieValues, isNotEmpty);
-      expect(
-        setCookieValues.any((value) => value.startsWith('session=abc')),
-        isTrue,
-      );
-      expect(
-        setCookieValues.any((value) => value.startsWith('theme=dark')),
-        isTrue,
-      );
-    } finally {
-      client.close(force: true);
-    }
-
-    await _stopServer(running, engine);
+    final response = await client.get('/cookies');
+    response
+      ..assertStatus(HttpStatus.ok)
+      ..assertCookie('session', value: 'abc')
+      ..assertCookie('theme', value: 'dark');
+    expect(response.body, 'ok');
   });
 
   test('serveNative forwards websocket upgrade and messages', () async {
@@ -587,7 +558,7 @@ void main() {
     () async {
       final engine = Engine()..ws('/ws', _EchoWebSocketHandler());
 
-      final running = await _startServer(engine, nativeCallback: true);
+      final running = await _startServer(engine);
       final uri = running.baseUri.replace(scheme: 'ws', path: '/ws');
 
       final socket = await WebSocket.connect(uri.toString());
@@ -613,21 +584,16 @@ void main() {
         return ctx.response;
       });
 
-    final running = await _startServer(engine);
-    final uri = running.baseUri.replace(path: '/created');
+    final client = TestClient(
+      ServeNativeRequestHandler(engine.handleRequest),
+      mode: TransportMode.ephemeralServer,
+    );
+    addTearDown(client.close);
 
-    final client = HttpClient();
-    try {
-      final req = await client.getUrl(uri);
-      final res = await req.close();
-      final body = await utf8.decodeStream(res);
-      expect(res.statusCode, HttpStatus.created);
-      expect(jsonDecode(body), {'ok': true});
-    } finally {
-      client.close(force: true);
-    }
-
-    await _stopServer(running, engine);
+    final response = await client.get('/created');
+    response
+      ..assertStatus(HttpStatus.created)
+      ..assertJson((json) => json.where('ok', true));
   });
 
   test('serveNative handles binary request bodies', () async {
@@ -641,24 +607,21 @@ void main() {
         });
       });
 
-    final running = await _startServer(engine);
-    final uri = running.baseUri.replace(path: '/bytes');
+    final client = TestClient(
+      ServeNativeRequestHandler(engine.handleRequest),
+      mode: TransportMode.ephemeralServer,
+    );
+    addTearDown(client.close);
 
-    final payload = <int>[0, 1, 2, 3, 254, 255];
-    final client = HttpClient();
-    try {
-      final req = await client.postUrl(uri);
-      req.add(payload);
-      final res = await req.close();
-      final body = await utf8.decodeStream(res);
-
-      expect(res.statusCode, HttpStatus.ok);
-      expect(jsonDecode(body), {'length': 6, 'first': 0, 'last': 255});
-    } finally {
-      client.close(force: true);
-    }
-
-    await _stopServer(running, engine);
+    final response = await client.post('/bytes', <int>[0, 1, 2, 3, 254, 255]);
+    response
+      ..assertStatus(HttpStatus.ok)
+      ..assertJson(
+        (json) => json
+          ..where('length', 6)
+          ..where('first', 0)
+          ..where('last', 255),
+      );
   });
 
   test('serveNative handles repeated response headers', () async {
@@ -691,20 +654,14 @@ void main() {
   });
 
   test('serveNative preserves 404 behavior', () async {
-    final engine = Engine();
-    final running = await _startServer(engine);
-    final uri = running.baseUri.replace(path: '/missing');
+    final client = TestClient(
+      ServeNativeRequestHandler(Engine().handleRequest),
+      mode: TransportMode.ephemeralServer,
+    );
+    addTearDown(client.close);
 
-    final client = HttpClient();
-    try {
-      final req = await client.getUrl(uri);
-      final res = await req.close();
-      expect(res.statusCode, HttpStatus.notFound);
-    } finally {
-      client.close(force: true);
-    }
-
-    await _stopServer(running, engine);
+    final response = await client.get('/missing');
+    response.assertStatus(HttpStatus.notFound);
   });
 
   test('serveNative handles concurrent requests', () async {
@@ -794,23 +751,18 @@ void main() {
         return ctx.json({'length': bytes.length});
       });
 
-    final running = await _startServer(engine);
-    final uri = running.baseUri.replace(path: '/size');
     final payload = List<int>.generate(512 * 1024, (index) => index % 256);
 
-    final client = HttpClient();
-    try {
-      final req = await client.postUrl(uri);
-      req.add(payload);
-      final res = await req.close();
-      final body = await utf8.decodeStream(res);
-      expect(res.statusCode, HttpStatus.ok);
-      expect(jsonDecode(body), {'length': payload.length});
-    } finally {
-      client.close(force: true);
-    }
+    final client = TestClient(
+      ServeNativeRequestHandler(engine.handleRequest),
+      mode: TransportMode.ephemeralServer,
+    );
+    addTearDown(client.close);
 
-    await _stopServer(running, engine);
+    final response = await client.post('/size', payload);
+    response
+      ..assertStatus(HttpStatus.ok)
+      ..assertJson((json) => json.where('length', payload.length));
   });
 
   test('serveNative completes when shutdown signal is triggered', () async {
@@ -855,31 +807,28 @@ void main() {
     },
   );
 
-  test(
-    'serveNative rejects HTTP/2 prior-knowledge requests when http2 is disabled',
-    () async {
-      if (!await _curlSupportsHttp2()) {
-        markTestSkipped('curl with HTTP/2 support is unavailable');
-        return;
-      }
-      final engine = Engine()..get('/h2-off', (ctx) async => ctx.string('ok'));
-      final running = await _startServer(engine, http2: false);
-      final uri = running.baseUri.replace(path: '/h2-off');
+  test('serveNative rejects HTTP/2 prior-knowledge requests when http2 is disabled', () async {
+    if (!await _curlSupportsHttp2()) {
+      markTestSkipped('curl with HTTP/2 support is unavailable');
+      return;
+    }
+    final engine = Engine()..get('/h2-off', (ctx) async => ctx.string('ok'));
+    final running = await _startServer(engine, http2: false);
+    final uri = running.baseUri.replace(path: '/h2-off');
 
-      try {
-        final result = await _curlHttp2PriorKnowledgeGet(uri);
-        expect(
-          result.exitCode,
-          isNonZero,
-          reason:
-              'expected HTTP/2 prior-knowledge request to fail when http2=false; '
-              'stdout=${result.stdout} stderr=${result.stderr}',
-        );
-      } finally {
-        await _stopServer(running, engine);
-      }
-    },
-  );
+    try {
+      final result = await _curlHttp2PriorKnowledgeGet(uri);
+      expect(
+        result.exitCode,
+        isNonZero,
+        reason:
+            'expected HTTP/2 prior-knowledge request to fail when http2=false; '
+            'stdout=${result.stdout} stderr=${result.stderr}',
+      );
+    } finally {
+      await _stopServer(running, engine);
+    }
+  });
 
   test(
     'serveSecureNative proxies HTTPS requests via native TLS transport',
@@ -952,65 +901,59 @@ void main() {
     }
   });
 
-  test(
-    'serveSecureNative accepts requestClientCertificate without requiring client cert',
-    () async {
-      final certPath = _locateTlsAsset('cert.pem');
-      final keyPath = _locateTlsAsset('key.pem');
-      final engine = Engine()
-        ..get('/mtls-optional', (ctx) async => ctx.string('ok'));
+  test('serveSecureNative accepts requestClientCertificate without requiring client cert', () async {
+    final certPath = _locateTlsAsset('cert.pem');
+    final keyPath = _locateTlsAsset('key.pem');
+    final engine = Engine()
+      ..get('/mtls-optional', (ctx) async => ctx.string('ok'));
 
-      final running = await _startSecureServer(
-        engine,
-        certificatePath: certPath,
-        keyPath: keyPath,
-        requestClientCertificate: true,
-      );
-      final uri = running.baseUri.replace(path: '/mtls-optional');
+    final running = await _startSecureServer(
+      engine,
+      certificatePath: certPath,
+      keyPath: keyPath,
+      requestClientCertificate: true,
+    );
+    final uri = running.baseUri.replace(path: '/mtls-optional');
 
-      final client = HttpClient()..badCertificateCallback = (_, _, _) => true;
-      try {
-        final req = await client.getUrl(uri);
-        final res = await req.close();
-        expect(res.statusCode, HttpStatus.ok);
-        expect(await utf8.decodeStream(res), 'ok');
-      } finally {
-        client.close(force: true);
-      }
+    final client = HttpClient()..badCertificateCallback = (_, _, _) => true;
+    try {
+      final req = await client.getUrl(uri);
+      final res = await req.close();
+      expect(res.statusCode, HttpStatus.ok);
+      expect(await utf8.decodeStream(res), 'ok');
+    } finally {
+      client.close(force: true);
+    }
 
-      await _stopServer(running, engine);
-    },
-  );
+    await _stopServer(running, engine);
+  });
 
-  test(
-    'serveSecureNative supports encrypted private keys with certificatePassword',
-    () async {
-      final certPath = _locateTlsAsset('cert.pem');
-      final keyPath = _locateTlsAsset('key_encrypted.pem');
-      final engine = Engine()
-        ..get('/secure-password', (ctx) async => ctx.string('ok'));
+  test('serveSecureNative supports encrypted private keys with certificatePassword', () async {
+    final certPath = _locateTlsAsset('cert.pem');
+    final keyPath = _locateTlsAsset('key_encrypted.pem');
+    final engine = Engine()
+      ..get('/secure-password', (ctx) async => ctx.string('ok'));
 
-      final running = await _startSecureServer(
-        engine,
-        certificatePath: certPath,
-        keyPath: keyPath,
-        certificatePassword: 'routed-test-pass',
-      );
-      final uri = running.baseUri.replace(path: '/secure-password');
+    final running = await _startSecureServer(
+      engine,
+      certificatePath: certPath,
+      keyPath: keyPath,
+      certificatePassword: 'routed-test-pass',
+    );
+    final uri = running.baseUri.replace(path: '/secure-password');
 
-      final client = HttpClient()..badCertificateCallback = (_, _, _) => true;
-      try {
-        final req = await client.getUrl(uri);
-        final res = await req.close();
-        expect(res.statusCode, HttpStatus.ok);
-        expect(await utf8.decodeStream(res), 'ok');
-      } finally {
-        client.close(force: true);
-      }
+    final client = HttpClient()..badCertificateCallback = (_, _, _) => true;
+    try {
+      final req = await client.getUrl(uri);
+      final res = await req.close();
+      expect(res.statusCode, HttpStatus.ok);
+      expect(await utf8.decodeStream(res), 'ok');
+    } finally {
+      client.close(force: true);
+    }
 
-      await _stopServer(running, engine);
-    },
-  );
+    await _stopServer(running, engine);
+  });
 
   test('serveSecureNative fails with wrong certificatePassword', () async {
     final certPath = _locateTlsAsset('cert.pem');

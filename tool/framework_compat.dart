@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
-import 'package:server_native/src/generated/prebuilt_release.g.dart';
 
 /// Runs external framework compatibility suites against `server_native`.
 ///
@@ -70,13 +69,6 @@ Future<void> main(List<String> args) async {
   stdout.writeln('frameworks: ${selectedFrameworks.join(', ')}');
   stdout.writeln('modes: ${options.modes.map((m) => m.name).join(', ')}');
 
-  final localPrebuiltLibrary = _findLocalNativeLibrary(packageRoot);
-  if (localPrebuiltLibrary != null) {
-    stdout.writeln('localPrebuilt: ${localPrebuiltLibrary.path}');
-  } else {
-    stdout.writeln('localPrebuilt: <none>');
-  }
-
   final results = <_CommandResult>[];
   var hasFailures = false;
 
@@ -108,13 +100,6 @@ Future<void> main(List<String> args) async {
       checkoutDir: checkoutDir,
       serverNativePath: p.normalize(packageRoot),
     );
-    if (localPrebuiltLibrary != null) {
-      await _seedLocalPrebuiltForFramework(
-        checkoutDir: checkoutDir,
-        library: localPrebuiltLibrary,
-      );
-    }
-
     if (options.skipTests) {
       continue;
     }
@@ -125,7 +110,6 @@ Future<void> main(List<String> args) async {
         framework: framework,
         checkoutDir: checkoutDir,
         mode: mode,
-        localPrebuiltPath: localPrebuiltLibrary?.path,
         stopOnFailure: options.failFast,
       );
       results.addAll(modeResults);
@@ -170,105 +154,6 @@ Future<void> main(List<String> args) async {
       (results.isNotEmpty && results.any((r) => r.exitCode != 0))) {
     exitCode = 1;
   }
-}
-
-File? _findLocalNativeLibrary(String packageRoot) {
-  final libraryName = _hostNativeLibraryName();
-  final candidates = <String>[
-    p.join(packageRoot, 'native', 'target', 'debug', libraryName),
-    p.join(packageRoot, 'native', 'target', 'release', libraryName),
-  ];
-  for (final candidate in candidates) {
-    final file = File(candidate);
-    if (file.existsSync()) {
-      return file;
-    }
-  }
-  return null;
-}
-
-Future<void> _seedLocalPrebuiltForFramework({
-  required Directory checkoutDir,
-  required File library,
-}) async {
-  final platformLabel = _hostPlatformLabel();
-  final libraryName = _hostNativeLibraryName();
-  final roots = await _compatCheckoutRoots(checkoutDir);
-  for (final root in roots) {
-    final destinationRoots = <String>[
-      p.join(
-        root.path,
-        '.dart_tool',
-        'server_native',
-        'prebuilt',
-        serverNativePrebuiltReleaseTag,
-        platformLabel,
-      ),
-      p.join(
-        root.path,
-        '.dart_tool',
-        'server_native',
-        'prebuilt',
-        platformLabel,
-      ),
-    ];
-    for (final destinationRoot in destinationRoots) {
-      final destination = File(p.join(destinationRoot, libraryName));
-      await destination.parent.create(recursive: true);
-      await library.copy(destination.path);
-    }
-  }
-}
-
-Future<Set<Directory>> _compatCheckoutRoots(Directory checkoutDir) async {
-  final roots = <Directory>{checkoutDir};
-  final workspacePackages = await _loadWorkspacePackages(checkoutDir);
-  for (final package in workspacePackages) {
-    final packageDir = Directory(p.join(checkoutDir.path, package));
-    if (File(p.join(packageDir.path, 'pubspec.yaml')).existsSync()) {
-      roots.add(packageDir);
-    }
-  }
-
-  final pkgsDir = Directory(p.join(checkoutDir.path, 'pkgs'));
-  if (pkgsDir.existsSync()) {
-    await for (final entity in pkgsDir.list(followLinks: false)) {
-      if (entity is! Directory) {
-        continue;
-      }
-      if (File(p.join(entity.path, 'pubspec.yaml')).existsSync()) {
-        roots.add(entity);
-      }
-    }
-  }
-
-  return roots;
-}
-
-String _hostNativeLibraryName() {
-  if (Platform.isWindows) {
-    return 'server_native.dll';
-  }
-  if (Platform.isMacOS) {
-    return 'libserver_native.dylib';
-  }
-  return 'libserver_native.so';
-}
-
-String _hostPlatformLabel() {
-  final os = Platform.operatingSystem;
-  final arch = switch (Platform.version) {
-    final value when value.contains('x64') => 'x64',
-    final value when value.contains('arm64') => 'arm64',
-    _ => 'x64',
-  };
-  final normalizedOs = switch (os) {
-    'linux' => 'linux',
-    'macos' => 'macos',
-    'windows' => 'windows',
-    _ => os,
-  };
-  return '$normalizedOs-$arch';
 }
 
 Future<void> _writeRootOverride({
@@ -407,23 +292,16 @@ Future<List<_CommandResult>> _runFrameworkSuite({
   required _FrameworkConfig framework,
   required Directory checkoutDir,
   required _CompatMode mode,
-  required String? localPrebuiltPath,
   required bool stopOnFailure,
 }) async {
   switch (framework.name) {
     case 'shelf':
-      return _runShelfSuite(
-        checkoutDir,
-        mode,
-        localPrebuiltPath: localPrebuiltPath,
-        stopOnFailure: stopOnFailure,
-      );
+      return _runShelfSuite(checkoutDir, mode, stopOnFailure: stopOnFailure);
     case 'relic':
       return _runWorkspaceSuite(
         checkoutDir,
         mode,
         framework: framework.name,
-        localPrebuiltPath: localPrebuiltPath,
         stopOnFailure: stopOnFailure,
       );
     default:
@@ -434,13 +312,9 @@ Future<List<_CommandResult>> _runFrameworkSuite({
 Future<List<_CommandResult>> _runShelfSuite(
   Directory checkoutDir,
   _CompatMode mode, {
-  required String? localPrebuiltPath,
   required bool stopOnFailure,
 }) async {
-  final env = _compatEnvironment(
-    mode: mode,
-    localPrebuiltPath: localPrebuiltPath,
-  );
+  final env = _compatEnvironment(mode: mode);
 
   final packageDirs = <String>[
     'pkgs/shelf',
@@ -492,13 +366,9 @@ Future<List<_CommandResult>> _runWorkspaceSuite(
   Directory checkoutDir,
   _CompatMode mode, {
   required String framework,
-  required String? localPrebuiltPath,
   required bool stopOnFailure,
 }) async {
-  final env = _compatEnvironment(
-    mode: mode,
-    localPrebuiltPath: localPrebuiltPath,
-  );
+  final env = _compatEnvironment(mode: mode);
 
   final results = <_CommandResult>[];
 
@@ -545,20 +415,11 @@ Future<List<_CommandResult>> _runWorkspaceSuite(
   return results;
 }
 
-Map<String, String> _compatEnvironment({
-  required _CompatMode mode,
-  required String? localPrebuiltPath,
-}) {
-  final env = <String, String>{
+Map<String, String> _compatEnvironment({required _CompatMode mode}) {
+  return <String, String>{
     ...Platform.environment,
     'SERVER_NATIVE_COMPAT': mode == _CompatMode.native ? 'true' : 'false',
   };
-  if (mode == _CompatMode.native && localPrebuiltPath != null) {
-    env['SERVER_NATIVE_PREBUILT'] = localPrebuiltPath;
-  } else {
-    env.remove('SERVER_NATIVE_PREBUILT');
-  }
-  return env;
 }
 
 Future<List<String>> _loadWorkspacePackages(Directory repoDir) async {

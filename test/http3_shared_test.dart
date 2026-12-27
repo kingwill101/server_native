@@ -19,7 +19,6 @@ Future<void> listener((SendPort, String, int, bool) args) async {
       keyPath: 'zig/src/testdata/tls-key.pem',
       shared: true,
       http3: true,
-      nativeCallback: direct,
     );
     final active = server;
     server.listen((request) async {

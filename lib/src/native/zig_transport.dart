@@ -58,6 +58,14 @@ final class _ZigTransport extends NativeTransport {
   final ReceivePort _eventPort = ReceivePort();
   Completer<void> _requestReady = Completer<void>();
   Future<void>? _closeFuture;
+  ffi.Pointer<ffi.Void> _reactor = ffi.nullptr;
+  ReceivePort? _tickWakePort;
+  void Function()? _tickWakeupHandler;
+  // Reusable tick out-params (grown on demand, freed with the reactor).
+  ffi.Pointer<ffi.Pointer<zig.abi_tick_ExchangeView>>? _tickOut;
+  int _tickOutCap = 0;
+  ffi.Pointer<ffi.Uint32>? _tickCount;
+  ffi.Pointer<ffi.Uint8>? _tickPending;
 
   @override
   Future<void> waitForDirectRequestFrame() async {
@@ -94,8 +102,27 @@ final class _ZigTransport extends NativeTransport {
 
   void _detachPort() {
     zig.server_native_zig_set_event_port(handle, 0);
+    _destroyReactor();
     _eventPort.close();
     if (!_requestReady.isCompleted) _requestReady.complete();
+  }
+
+  void _destroyReactor() {
+    final reactor = _reactor;
+    if (reactor != ffi.nullptr) {
+      _reactor = ffi.nullptr;
+      zig.server_native_zig_reactor_destroy(reactor);
+    }
+    _tickWakePort?.close();
+    _tickWakePort = null;
+    _tickWakeupHandler = null;
+    if (_tickOut != null) calloc.free(_tickOut!);
+    _tickOut = null;
+    _tickOutCap = 0;
+    if (_tickCount != null) calloc.free(_tickCount!);
+    _tickCount = null;
+    if (_tickPending != null) calloc.free(_tickPending!);
+    _tickPending = null;
   }
 
   @override
@@ -103,6 +130,7 @@ final class _ZigTransport extends NativeTransport {
     if (closed || _closeFuture != null) return;
     closed = true;
     zig.server_native_zig_set_event_port(handle, 0);
+    _destroyReactor();
     zig.server_native_zig_stop_proxy_server(handle);
     _eventPort.close();
     if (!_requestReady.isCompleted) _requestReady.complete();
@@ -169,6 +197,204 @@ final class _ZigTransport extends NativeTransport {
   @override
   void freePayload(ffi.Pointer<ffi.Uint8> payload, int length) =>
       zig.server_native_zig_free_direct_request_payload(payload, length);
+
+  @override
+  bool get tickSupported => true;
+
+  @override
+  set tickWakeupHandler(void Function()? handler) {
+    _tickWakeupHandler = handler;
+  }
+
+  @override
+  ffi.Pointer<ffi.Void> createTickReactor() {
+    if (_reactor != ffi.nullptr) {
+      throw StateError('tick reactor already created for this transport');
+    }
+    final wakePort = _tickWakePort ??= ReceivePort()
+      ..listen((_) => _tickWakeupHandler?.call());
+    final reactor = zig.server_native_zig_reactor_create(
+      handle,
+      wakePort.sendPort.nativePort,
+    );
+    if (reactor == ffi.nullptr) {
+      throw StateError('failed to create tick reactor');
+    }
+    _reactor = reactor;
+    return reactor;
+  }
+
+  @override
+  ({int count, bool pending}) tickReactor(
+    ffi.Pointer<ffi.Void> reactor, {
+    required int waitUs,
+    required int maxViews,
+  }) {
+    final out = _tickOut;
+    if (out == null || _tickOutCap < maxViews) {
+      if (out != null) calloc.free(out);
+      _tickOut = calloc<ffi.Pointer<zig.abi_tick_ExchangeView>>(maxViews);
+      _tickOutCap = maxViews;
+    }
+    final count = _tickCount ??= calloc<ffi.Uint32>();
+    final pending = _tickPending ??= calloc<ffi.Uint8>();
+    zig.server_native_zig_reactor_tick(
+      reactor,
+      waitUs,
+      _tickOut!,
+      maxViews,
+      count,
+      pending,
+    );
+    return (count: count.value, pending: pending.value != 0);
+  }
+
+  @override
+  ffi.Pointer<TickExchangeView> tickViewAt(int index) =>
+      _tickOut![index].cast<TickExchangeView>();
+
+  @override
+  void armTickReactor(ffi.Pointer<ffi.Void> reactor) =>
+      zig.server_native_zig_reactor_wait(reactor);
+
+  @override
+  int readTickChunk(
+    ffi.Pointer<TickExchangeView> view,
+    ffi.Pointer<ffi.Pointer<ffi.Uint8>> outPtr,
+    ffi.Pointer<ffi.UintPtr> outLen,
+  ) => zig.server_native_zig_reactor_read_chunk(
+    view.cast<zig.abi_tick_ExchangeView>(),
+    outPtr,
+    outLen,
+  );
+
+  @override
+  void respondTickReactor(
+    ffi.Pointer<TickExchangeView> view,
+    Uint8List wire,
+    bool closeAfter,
+  ) {
+    final nativeView = view.cast<zig.abi_tick_ExchangeView>();
+    final closeFlag = closeAfter ? 1 : 0;
+    // Small wire responses write straight into the exchange scratch
+    // buffer: no native allocation or ownership transfer.
+    final viewRef = view.ref;
+    final scratch = viewRef.scratch;
+    if (scratch != ffi.nullptr && wire.length <= viewRef.scratchCap) {
+      if (wire.isNotEmpty) {
+        scratch.asTypedList(wire.length).setAll(0, wire);
+      }
+      zig.server_native_zig_reactor_respond_inline(
+        nativeView,
+        wire.length,
+        closeFlag,
+      );
+      return;
+    }
+    if (wire.isEmpty) {
+      zig.server_native_zig_reactor_respond(
+        nativeView,
+        ffi.nullptr.cast<ffi.Uint8>(),
+        0,
+        closeFlag,
+      );
+      return;
+    }
+    final ptr = zig.server_native_zig_alloc(wire.length);
+    if (ptr == ffi.nullptr) {
+      // Allocation failure: finish the exchange empty rather than leak
+      // or strand the connection in pending.
+      zig.server_native_zig_reactor_respond(
+        nativeView,
+        ffi.nullptr.cast<ffi.Uint8>(),
+        0,
+        1,
+      );
+      return;
+    }
+    ptr.asTypedList(wire.length).setAll(0, wire);
+    zig.server_native_zig_reactor_respond(
+      nativeView,
+      ptr,
+      wire.length,
+      closeFlag,
+    );
+  }
+
+  @override
+  void respondTickStart(
+    ffi.Pointer<TickExchangeView> view,
+    Uint8List head,
+    bool closeAfter, {
+    required bool chunked,
+    bool detach = false,
+  }) {
+    final nativeView = view.cast<zig.abi_tick_ExchangeView>();
+    final closeFlag = closeAfter ? 1 : 0;
+    final chunkedFlag = chunked ? 1 : 0;
+    final detachFlag = detach ? 1 : 0;
+    if (head.isEmpty) {
+      zig.server_native_zig_reactor_respond_start(
+        nativeView,
+        ffi.nullptr.cast<ffi.Uint8>(),
+        0,
+        closeFlag,
+        chunkedFlag,
+        detachFlag,
+      );
+      return;
+    }
+    final ptr = zig.server_native_zig_alloc(head.length);
+    if (ptr == ffi.nullptr) {
+      zig.server_native_zig_reactor_respond_start(
+        nativeView,
+        ffi.nullptr.cast<ffi.Uint8>(),
+        0,
+        1,
+        chunkedFlag,
+        detachFlag,
+      );
+      return;
+    }
+    ptr.asTypedList(head.length).setAll(0, head);
+    zig.server_native_zig_reactor_respond_start(
+      nativeView,
+      ptr,
+      head.length,
+      closeFlag,
+      chunkedFlag,
+      detachFlag,
+    );
+  }
+
+  @override
+  void respondTickChunk(ffi.Pointer<TickExchangeView> view, Uint8List chunk) {
+    if (chunk.isEmpty) return;
+    using((arena) {
+      final ptr = arena<ffi.Uint8>(chunk.length);
+      ptr.asTypedList(chunk.length).setAll(0, chunk);
+      zig.server_native_zig_reactor_respond_chunk(
+        view.cast<zig.abi_tick_ExchangeView>(),
+        ptr,
+        chunk.length,
+      );
+    });
+  }
+
+  @override
+  void respondTickEnd(ffi.Pointer<TickExchangeView> view) =>
+      zig.server_native_zig_reactor_respond_end(
+        view.cast<zig.abi_tick_ExchangeView>(),
+      );
+
+  @override
+  void abortTick(ffi.Pointer<TickExchangeView> view) => zig
+      .server_native_zig_reactor_abort(view.cast<zig.abi_tick_ExchangeView>());
+
+  @override
+  void destroyTickReactor(ffi.Pointer<ffi.Void> reactor) {
+    if (reactor != ffi.nullptr && reactor == _reactor) _destroyReactor();
+  }
 }
 
 void _stopProxy(int address) =>

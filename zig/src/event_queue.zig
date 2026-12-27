@@ -1,6 +1,6 @@
 const std = @import("std");
 
-pub const max_queue_slots: usize = 256;
+pub const max_queue_slots: usize = 16384;
 pub const max_queued_bytes: usize = 64 * 1024 * 1024;
 
 pub const Error = error{
@@ -9,6 +9,12 @@ pub const Error = error{
     PayloadTooLarge,
     QueueFull,
 };
+
+/// Failure-injection points for unit tests (zero cost outside tests).
+const tw = @import("tripwire.zig").module(enum {
+    push_alloc,
+    push_wait_alloc,
+}, Error);
 
 pub const Event = struct {
     request_id: i64,
@@ -20,6 +26,10 @@ const Mutex = @import("mutex.zig").Mutex;
 pub const Queue = struct {
     allocator: std.mem.Allocator,
     mutex: Mutex = .{},
+    /// Signaled (broadcast) on every pop so producers blocked in
+    /// pushWait re-check capacity. Zero-initialized pthread_cond_t is
+    /// valid on Linux (PTHREAD_COND_INITIALIZER).
+    space_cond: std.c.pthread_cond_t = std.mem.zeroes(std.c.pthread_cond_t),
     slots: []?Event,
     head: usize = 0,
     len: usize = 0,
@@ -64,6 +74,7 @@ pub const Queue = struct {
     }
 
     pub fn deinit(self: *Queue) void {
+        _ = std.c.pthread_cond_destroy(&self.space_cond);
         defer self.mutex.deinit();
         self.mutex.lock();
         defer self.mutex.unlock();
@@ -97,6 +108,16 @@ pub const Queue = struct {
     pub fn push(self: *Queue, request_id: i64, payload: []const u8) Error!void {
         if (payload.len > self.byte_limit) return error.PayloadTooLarge;
 
+        // Cheap capacity pre-check so a full queue under burst does not
+        // copy the payload only to discard it. The locked re-check below
+        // remains authoritative.
+        self.mutex.lock();
+        const full = self.len == self.slots.len or
+            payload.len > self.byte_limit - self.queued_bytes;
+        self.mutex.unlock();
+        if (full) return error.QueueFull;
+
+        try tw.check(.push_alloc);
         const owned = self.allocator.dupe(u8, payload) catch {
             return error.OutOfMemory;
         };
@@ -121,6 +142,51 @@ pub const Queue = struct {
         if (self.len == 1) if (self.notify) |wake| wake(self.notify_context);
     }
 
+    /// Blocking push for producer threads: waits on the space condition
+    /// variable while the queue is full instead of failing the request
+    /// or busy-retrying (a sleep-retry herd of connection threads can
+    /// starve the consumer). Returns error.QueueFull only when `stopped`
+    /// is set — callers map that to their closed error.
+    pub fn pushWait(
+        self: *Queue,
+        request_id: i64,
+        payload: []const u8,
+        stopped: *const std.atomic.Value(bool),
+    ) Error!void {
+        if (payload.len > self.byte_limit) return error.PayloadTooLarge;
+
+        self.mutex.lock();
+        defer self.mutex.unlock();
+
+        while (self.len == self.slots.len or
+            payload.len > self.byte_limit - self.queued_bytes)
+        {
+            if (stopped.load(.acquire)) return error.QueueFull;
+            _ = std.c.pthread_cond_wait(&self.space_cond, &self.mutex.native);
+        }
+        if (stopped.load(.acquire)) return error.QueueFull;
+
+        try tw.check(.push_wait_alloc);
+        const owned = self.allocator.dupe(u8, payload) catch {
+            return error.OutOfMemory;
+        };
+        errdefer self.allocator.free(owned);
+
+        const tail = (self.head + self.len) % self.slots.len;
+        self.slots[tail] = .{
+            .request_id = request_id,
+            .payload = owned,
+        };
+        self.len += 1;
+        self.queued_bytes += owned.len;
+        if (self.len == 1) if (self.notify) |wake| wake(self.notify_context);
+    }
+
+    /// Wakes all pushWait producers so they can re-check their stop flag.
+    pub fn wakeProducers(self: *Queue) void {
+        _ = std.c.pthread_cond_broadcast(&self.space_cond);
+    }
+
     pub fn pop(self: *Queue) ?Event {
         self.mutex.lock();
         defer self.mutex.unlock();
@@ -132,6 +198,7 @@ pub const Queue = struct {
         self.head = (self.head + 1) % self.slots.len;
         self.len -= 1;
         self.queued_bytes -= event.payload.len;
+        _ = std.c.pthread_cond_broadcast(&self.space_cond);
         return event;
     }
 
@@ -387,4 +454,39 @@ test "queue deterministic mixed operations match an independent FIFO model" {
         try std.testing.expectEqual(expected.items.len, queue.count());
         try std.testing.expectEqual(expected.items.len * 3, queue.queuedBytes());
     }
+}
+
+test "tripwire: push alloc failure enqueues nothing and leaks nothing" {
+    var queue = try Queue.init(std.testing.allocator, 4);
+    defer queue.deinit();
+
+    tw.errorAlways(.push_alloc, error.OutOfMemory);
+    try std.testing.expectError(error.OutOfMemory, queue.push(1, "x"));
+    try tw.end(.reset);
+
+    try std.testing.expectEqual(@as(usize, 0), queue.count());
+    // The queue must still be usable after the injected failure.
+    try queue.push(1, "x");
+    const event = queue.pop().?;
+    defer queue.release(event);
+    try std.testing.expectEqualStrings("x", event.payload);
+}
+
+test "tripwire: pushWait alloc failure enqueues nothing and leaks nothing" {
+    var queue = try Queue.init(std.testing.allocator, 4);
+    defer queue.deinit();
+    const stopped = std.atomic.Value(bool).init(false);
+
+    tw.errorAlways(.push_wait_alloc, error.OutOfMemory);
+    try std.testing.expectError(
+        error.OutOfMemory,
+        queue.pushWait(1, "x", &stopped),
+    );
+    try tw.end(.reset);
+
+    try std.testing.expectEqual(@as(usize, 0), queue.count());
+    try queue.pushWait(1, "x", &stopped);
+    const event = queue.pop().?;
+    defer queue.release(event);
+    try std.testing.expectEqualStrings("x", event.payload);
 }

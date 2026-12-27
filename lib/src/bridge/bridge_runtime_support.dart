@@ -1,20 +1,33 @@
 part of 'bridge_runtime.dart';
 
 /// Basic connection info exposed by bridge-backed request/response adapters.
+///
+/// Instances created with `expireOnClose` (tick exchanges) resolve lazily
+/// dart:io-style: reading any field before the connection closes caches
+/// all values, while a first read after close throws [StateError]. Eager
+/// instances never expire.
 final class BridgeConnectionInfo implements HttpConnectionInfo {
-  const BridgeConnectionInfo({
-    required this.remoteAddress,
-    required this.remotePort,
-    required this.localPort,
-  });
+  BridgeConnectionInfo({
+    required InternetAddress remoteAddress,
+    required int remotePort,
+    required int localPort,
+    bool expireOnClose = false,
+  }) : _remoteAddress = remoteAddress,
+       _remotePort = remotePort,
+       _localPort = localPort,
+       _expireOnClose = expireOnClose;
 
   factory BridgeConnectionInfo.fromRequestFrame(BridgeRequestFrame frame) {
     final hostHeader = _bridgeHeaderValue(frame, HttpHeaders.hostHeader);
-    final authority = _splitBridgeAuthority(
+    return BridgeConnectionInfo.fromAuthority(
       (hostHeader != null && hostHeader.isNotEmpty)
           ? hostHeader
           : frame.authority,
     );
+  }
+
+  factory BridgeConnectionInfo.fromAuthority(String authorityValue) {
+    final authority = _splitBridgeAuthority(authorityValue);
     final remoteAddress = _inferRemoteAddress(authority.host);
     return BridgeConnectionInfo(
       remoteAddress: remoteAddress,
@@ -23,14 +36,44 @@ final class BridgeConnectionInfo implements HttpConnectionInfo {
     );
   }
 
-  @override
-  final int localPort;
+  InternetAddress _remoteAddress;
+  int _remotePort;
+  int _localPort;
+  final bool _expireOnClose;
+  bool _read = false;
+  bool _expired = false;
+
+  /// Expires unread info: dart:io throws [StateError] when connection
+  /// info is first read after the connection closes. No-op for eager
+  /// instances and once any field has been read.
+  void expire() {
+    if (_expireOnClose && !_read) _expired = true;
+  }
+
+  void _touch() {
+    if (_expired) {
+      throw StateError('Connection info is no longer available');
+    }
+    _read = true;
+  }
 
   @override
-  final InternetAddress remoteAddress;
+  int get localPort {
+    _touch();
+    return _localPort;
+  }
 
   @override
-  final int remotePort;
+  InternetAddress get remoteAddress {
+    _touch();
+    return _remoteAddress;
+  }
+
+  @override
+  int get remotePort {
+    _touch();
+    return _remotePort;
+  }
 }
 
 InternetAddress _inferRemoteAddress(String host) {

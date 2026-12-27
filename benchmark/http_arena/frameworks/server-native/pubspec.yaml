@@ -1,0 +1,9 @@
+name: server_native_arena
+description: HttpArena server_native benchmark server.
+version: 0.0.1
+publish_to: none
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+dependencies:
+  server_native:
+    path: ../../../../

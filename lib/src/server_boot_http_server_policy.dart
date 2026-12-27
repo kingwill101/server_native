@@ -22,7 +22,7 @@ void _applyNativeHttpRequestPolicies({
     ),
   );
 
-  final requestAcceptsGzip = _acceptsGzip(request);
+  final requestAcceptsGzip = autoCompress && _acceptsGzip(request);
   final response = request.response;
   if (response case BridgeHttpResponse()) {
     response.configureAutoCompression(
@@ -36,13 +36,19 @@ void _applyNativeHttpRequestPolicies({
     );
   }
 
-  final responseHeaders = request.response.headers;
-  defaultResponseHeaders.forEach((name, values) {
-    responseHeaders.removeAll(name);
-    for (final value in values) {
-      responseHeaders.add(name, value);
-    }
-  });
+  final responseHeaders = response.headers;
+  if (response case BridgeHttpResponse()) {
+    response.applyDefaultResponseHeaders(defaultResponseHeaders);
+  } else if (response case BridgeStreamingHttpResponse()) {
+    response.applyDefaultResponseHeaders(defaultResponseHeaders);
+  } else {
+    defaultResponseHeaders.forEach((name, values) {
+      responseHeaders.removeAll(name);
+      for (final value in values) {
+        responseHeaders.add(name, value);
+      }
+    });
+  }
   if (serverHeader != null) {
     responseHeaders.set(HttpHeaders.serverHeader, serverHeader);
   }

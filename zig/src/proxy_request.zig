@@ -1,7 +1,6 @@
 const std = @import("std");
 const bridge_protocol = @import("bridge_protocol.zig");
 const bridge_io = @import("bridge_io.zig");
-const http1 = @import("http1.zig").posix;
 
 pub const Request = struct {
     protocol: []const u8 = "HTTP/2",
@@ -22,18 +21,14 @@ pub const Request = struct {
     uncredited_body: usize = 0,
     outgoing_body: usize = 0,
     response_submitted: bool = false,
-    backend: ?http1.Connection = null,
     outgoing: []u8 = &.{},
     outgoing_offset: usize = 0,
-    incoming: std.ArrayList(u8) = .empty,
     response: bridge_io.Response = .{},
     response_done: bool = false,
     response_paused: bool = false,
 
     pub fn deinit(self: *Request) void {
-        if (self.backend) |*backend| backend.close();
         self.allocator.free(self.outgoing);
-        self.incoming.deinit(self.allocator);
         self.response.deinit(self.allocator);
         self.allocator.free(self.method);
         self.allocator.free(self.scheme);
@@ -78,17 +73,11 @@ pub fn progressRequest(allocator: std.mem.Allocator, server: anytype, request: *
     if (!request.started) {
         const head = requestHead(request);
         const start_size = try bridge_protocol.requestStartEncodedSize(head);
-        if (server.bridgeEnabled()) {
-            request.backend = try server.connectBackend();
-        } else {
-            const id = server.next_request_id.fetchAdd(1, .monotonic);
-            if (!server.registerRequest(id)) return error.RequestQueueClosed;
-            request.request_id = id;
-        }
-        const prefix: usize = if (request.backend != null) 4 else 0;
-        request.outgoing = try allocator.alloc(u8, prefix + start_size);
-        _ = try bridge_protocol.encodeRequestStart(head, request.outgoing[prefix..]);
-        if (prefix != 0) std.mem.writeInt(u32, request.outgoing[0..4], @intCast(start_size), .big);
+        const id = server.next_request_id.fetchAdd(1, .monotonic);
+        if (!server.registerRequest(id)) return error.RequestQueueClosed;
+        request.request_id = id;
+        request.outgoing = try allocator.alloc(u8, start_size);
+        _ = try bridge_protocol.encodeRequestStart(head, request.outgoing);
         request.started = true;
     }
     // A single frame is retained across partial writes or queue saturation.
@@ -101,7 +90,7 @@ pub fn progressRequest(allocator: std.mem.Allocator, server: anytype, request: *
             try queueOutgoing(allocator, request, payload);
             request.outgoing_body = count;
             const remaining = request.body.items.len - count;
-            std.mem.copyForwards(u8, request.body.items[0..remaining], request.body.items[count..]);
+            @memmove(request.body.items[0..remaining], request.body.items[count..]);
             request.body.items.len = remaining;
         } else if (request.ended) {
             var end: [2]u8 = undefined;
@@ -112,58 +101,29 @@ pub fn progressRequest(allocator: std.mem.Allocator, server: anytype, request: *
     }
     if (request.outgoing.len != 0) {
         var sent = false;
-        if (request.backend) |backend| {
-            const remaining = request.outgoing[request.outgoing_offset..];
-            if (try http1.sendNonblocking(backend.fd, remaining[0..@min(remaining.len, 16384)])) |count| {
-                if (count == 0) return error.ConnectionClosed;
-                request.outgoing_offset += count;
-                sent = request.outgoing_offset == request.outgoing.len;
-            }
-        } else {
-            const id = request.request_id.?;
-            if (server.reserveRequestBytes(id, request.outgoing_body)) {
-                sent = true;
-                server.queue.push(@bitCast(id), request.outgoing) catch |err| {
-                    server.refundRequestBytes(id, request.outgoing_body);
-                    if (err != error.QueueFull) return err;
-                    sent = false;
-                };
-            }
+        const id = request.request_id.?;
+        if (server.reserveRequestBytes(id, request.outgoing_body)) {
+            sent = true;
+            server.queue.push(@bitCast(id), request.outgoing) catch |err| {
+                server.refundRequestBytes(id, request.outgoing_body);
+                if (err != error.QueueFull) return err;
+                sent = false;
+            };
         }
         if (sent) {
             allocator.free(request.outgoing);
             request.outgoing = &.{};
             request.outgoing_offset = 0;
-            if (request.backend != null) request.consumed_body += request.outgoing_body;
             request.outgoing_body = 0;
             request.direct_stage = if (request.direct_stage == .end) .waiting else .body;
         }
     }
     if (!request.response_done and !request.response_paused) {
-        if (request.backend) |backend| {
-            var buffer: [16384]u8 = undefined;
-            if (try http1.receiveTimeout(backend.fd, &buffer, 0)) |count| {
-                if (count == 0) return error.ConnectionClosed;
-                try request.incoming.appendSlice(allocator, buffer[0..count]);
-                var consumed: usize = 0;
-                while (request.incoming.items.len - consumed >= 4) {
-                    const length = bridge_io.frameLength(request.incoming.items[consumed..][0..4]);
-                    if (length > 4 * 1024 * 1024 + 65536) return error.ResponseTooLarge;
-                    if (request.incoming.items.len - consumed < 4 + length) break;
-                    try bridge_io.decodeResponseFrame(allocator, request.incoming.items[consumed + 4 ..][0..length], &request.response, &request.response_done);
-                    consumed += 4 + length;
-                }
-                const remaining = request.incoming.items.len - consumed;
-                std.mem.copyForwards(u8, request.incoming.items[0..remaining], request.incoming.items[consumed..]);
-                request.incoming.items.len = remaining;
-            }
-        } else {
-            for (0..16) |_| {
-                if (request.response_done or request.response.body.items.len >= 256 * 1024) break;
-                const frame = server.takeResponse(request.request_id.?) orelse break;
-                defer server.allocator.free(frame);
-                try bridge_io.decodeResponseFrame(allocator, frame, &request.response, &request.response_done);
-            }
+        for (0..16) |_| {
+            if (request.response_done or request.response.body.items.len >= 256 * 1024) break;
+            const frame = server.takeResponse(request.request_id.?) orelse break;
+            defer server.allocator.free(frame);
+            try bridge_io.decodeResponseFrame(allocator, frame, &request.response, &request.response_done);
         }
     }
     if (request.response.body.items.len > 4 * 1024 * 1024) return error.ResponseTooLarge;
@@ -171,10 +131,8 @@ pub fn progressRequest(allocator: std.mem.Allocator, server: anytype, request: *
 }
 
 fn queueOutgoing(allocator: std.mem.Allocator, request: *Request, payload: []const u8) !void {
-    const prefix: usize = if (request.backend != null) 4 else 0;
-    request.outgoing = try allocator.alloc(u8, prefix + payload.len);
-    @memcpy(request.outgoing[prefix..], payload);
-    if (prefix != 0) std.mem.writeInt(u32, request.outgoing[0..4], @intCast(payload.len), .big);
+    request.outgoing = try allocator.alloc(u8, payload.len);
+    @memcpy(request.outgoing, payload);
 }
 
 /// Advertise only a live UDP listener, preserving an explicit application value.
@@ -193,28 +151,6 @@ pub fn advertiseHttp3(a: std.mem.Allocator, server: anytype, response: *bridge_i
 /// Finish a body already exposed to Dart before retiring a cancelled stream.
 /// Queue saturation is retried by the connection owner on its next turn.
 pub fn finishCancelledRequest(server: anytype, request: *Request) !bool {
-    if (request.backend) |backend| {
-        if (request.direct_stage == .waiting) return true;
-        // Complete a partially written frame before sending the terminal frame.
-        if (request.outgoing.len != 0) {
-            const count = (try http1.sendNonblocking(backend.fd, request.outgoing[request.outgoing_offset..])) orelse return false;
-            if (count == 0) return error.ConnectionClosed;
-            request.outgoing_offset += count;
-            if (request.outgoing_offset != request.outgoing.len) return false;
-            request.allocator.free(request.outgoing);
-            request.outgoing = &.{};
-            request.outgoing_offset = 0;
-            if (request.direct_stage == .end) {
-                request.direct_stage = .waiting;
-                return true;
-            }
-        }
-        var end: [2]u8 = undefined;
-        _ = try bridge_protocol.encodeTerminal(.request_end, &end);
-        try queueOutgoing(request.allocator, request, &end);
-        request.direct_stage = .end;
-        return false;
-    }
     if (request.request_id) |id| {
         if (request.direct_stage != .start and request.direct_stage != .waiting) {
             var end: [2]u8 = undefined;
@@ -285,12 +221,6 @@ test "progressive direct request waits for queue capacity and never invents EOF"
         benchmark_mode: u8 = 0,
         outstanding: usize = 0,
         credit: usize = 0,
-        pub fn bridgeEnabled(_: *@This()) bool {
-            return false;
-        }
-        pub fn connectBackend(_: *@This()) !http1.Connection {
-            return error.Unexpected;
-        }
         pub fn registerRequest(_: *@This(), _: u64) bool {
             return true;
         }
@@ -341,37 +271,6 @@ test "progressive direct request waits for queue capacity and never invents EOF"
     try std.testing.expectEqualSlices(u8, &.{ 1, 5 }, end.payload);
     try progressRequest(a, &server, request);
     try std.testing.expectEqual(@as(usize, 0), queue.count());
-}
-
-test "bridge cancellation completes a partial frame before its terminal" {
-    const c = @cImport({
-        @cInclude("sys/socket.h");
-        @cInclude("unistd.h");
-    });
-    const a = std.testing.allocator;
-    var fds: [2]c_int = undefined;
-    try std.testing.expectEqual(@as(c_int, 0), c.socketpair(c.AF_UNIX, c.SOCK_STREAM, 0, &fds));
-    defer _ = c.close(fds[1]);
-    const request = try a.create(Request);
-    request.* = .{ .allocator = a, .backend = .{ .fd = fds[0] }, .direct_stage = .body };
-    defer request.deinit();
-    var queue = try @import("event_queue.zig").Queue.init(a, 1);
-    defer queue.deinit();
-    var server = .{ .queue = &queue };
-    try queueOutgoing(a, request, &.{ 1, 4, 0, 0, 0, 1, 'x' });
-    try http1.sendAll(fds[0], request.outgoing[0..3]);
-    request.outgoing_offset = 3;
-    try std.testing.expect(!try finishCancelledRequest(&server, request));
-    try std.testing.expect(try finishCancelledRequest(&server, request));
-    try std.testing.expect(try finishCancelledRequest(&server, request));
-    const chunk = try bridge_io.receiveFrame(a, fds[1]);
-    defer a.free(chunk);
-    try std.testing.expectEqualSlices(u8, &.{ 1, 4, 0, 0, 0, 1, 'x' }, chunk);
-    const end = try bridge_io.receiveFrame(a, fds[1]);
-    defer a.free(end);
-    try std.testing.expectEqualSlices(u8, &.{ 1, 5 }, end);
-    var extra: [1]u8 = undefined;
-    try std.testing.expect((try http1.receiveTimeout(fds[1], &extra, 0)) == null);
 }
 
 fn advertiseAllocation(allocator: std.mem.Allocator) !void {
@@ -431,7 +330,7 @@ test "shared benchmark responses bypass the backend and credit discarded uploads
     for ([_]u8{ 1, 2 }) |mode| {
         var queue = try @import("event_queue.zig").Queue.init(a, 1);
         defer queue.deinit();
-        var server: Server = .{ .allocator = a, .queue = &queue, .pending = .init(a), .listener = .{ .fd = -1, .port = 0 }, .port = 0, .benchmark_mode = mode, .backend_host = "invalid" };
+        var server: Server = .{ .allocator = a, .queue = &queue, .pending = .init(a), .listener = .{ .fd = -1, .port = 0 }, .port = 0, .benchmark_mode = mode };
         defer server.pending.deinit();
         const request = try a.create(Request);
         request.* = .{ .allocator = a, .headers_ready = true, .uncredited_body = 3 };
@@ -441,7 +340,7 @@ test "shared benchmark responses bypass the backend and credit discarded uploads
         try std.testing.expect(request.response_done and request.response.ready);
         try std.testing.expectEqual(@as(usize, 3), request.consumed_body);
         try std.testing.expectEqual(@as(usize, 0), request.body.items.len);
-        try std.testing.expect(request.backend == null and request.request_id == null);
+        try std.testing.expect(request.request_id == null);
         const response_size = request.response.body.items.len;
         // A later upload batch must release flow credit without duplicating output.
         try request.body.appendSlice(a, "defg");

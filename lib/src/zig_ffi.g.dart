@@ -10,6 +10,16 @@ import 'dart:ffi' as ffi;
 @ffi.Native<ffi.Int32 Function()>(symbol: 'server_native_zig_transport_version')
 external int server_native_zig_transport_version();
 
+@ffi.Native<ffi.Pointer<ffi.Uint8> Function(ffi.UintPtr)>(
+  symbol: 'server_native_zig_alloc',
+)
+external ffi.Pointer<ffi.Uint8> server_native_zig_alloc(int len);
+
+@ffi.Native<ffi.Void Function(ffi.Pointer<ffi.Uint8>, ffi.UintPtr)>(
+  symbol: 'server_native_zig_free',
+)
+external void server_native_zig_free(ffi.Pointer<ffi.Uint8> ptr, int len);
+
 @ffi.Native<
   ffi.Pointer<ffi.Void> Function(ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Uint16>)
 >(symbol: 'server_native_zig_start_proxy_server')
@@ -189,3 +199,127 @@ external bool server_native_zig_queue_post_next(
   ffi.Pointer<ffi.Void> handle,
   int port_id,
 );
+
+@ffi.Native<ffi.Pointer<ffi.Void> Function(ffi.Pointer<ffi.Void>, ffi.Int64)>(
+  symbol: 'server_native_zig_reactor_create',
+)
+external ffi.Pointer<ffi.Void> server_native_zig_reactor_create(
+  ffi.Pointer<ffi.Void> handle,
+  int dart_port,
+);
+
+@ffi.Native<ffi.Void Function(ffi.Pointer<ffi.Void>)>(
+  symbol: 'server_native_zig_reactor_destroy',
+)
+external void server_native_zig_reactor_destroy(
+  ffi.Pointer<ffi.Void> reactor_ptr,
+);
+
+@ffi.Native<
+  ffi.Void Function(
+    ffi.Pointer<ffi.Void>,
+    ffi.Uint32,
+    ffi.Pointer<ffi.Pointer<abi_tick_ExchangeView>>,
+    ffi.Uint32,
+    ffi.Pointer<ffi.Uint32>,
+    ffi.Pointer<ffi.Uint8>,
+  )
+>(symbol: 'server_native_zig_reactor_tick')
+external void server_native_zig_reactor_tick(
+  ffi.Pointer<ffi.Void> reactor_ptr,
+  int wait_us,
+  ffi.Pointer<ffi.Pointer<abi_tick_ExchangeView>> out,
+  int max,
+  ffi.Pointer<ffi.Uint32> out_count,
+  ffi.Pointer<ffi.Uint8> out_pending,
+);
+
+@ffi.Native<ffi.Void Function(ffi.Pointer<ffi.Void>)>(
+  symbol: 'server_native_zig_reactor_wait',
+)
+external void server_native_zig_reactor_wait(ffi.Pointer<ffi.Void> reactor_ptr);
+
+@ffi.Native<
+  ffi.Void Function(
+    ffi.Pointer<abi_tick_ExchangeView>,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.UintPtr,
+    ffi.Uint8,
+  )
+>(symbol: 'server_native_zig_reactor_respond')
+external void server_native_zig_reactor_respond(
+  ffi.Pointer<abi_tick_ExchangeView> view,
+  ffi.Pointer<ffi.Uint8> data,
+  int len,
+  int close_after,
+);
+
+@ffi.Native<
+  ffi.Int32 Function(
+    ffi.Pointer<abi_tick_ExchangeView>,
+    ffi.Pointer<ffi.Pointer<ffi.Uint8>>,
+    ffi.Pointer<ffi.UintPtr>,
+  )
+>(symbol: 'server_native_zig_reactor_read_chunk')
+external int server_native_zig_reactor_read_chunk(
+  ffi.Pointer<abi_tick_ExchangeView> view,
+  ffi.Pointer<ffi.Pointer<ffi.Uint8>> out_ptr,
+  ffi.Pointer<ffi.UintPtr> out_len,
+);
+
+@ffi.Native<
+  ffi.Void Function(
+    ffi.Pointer<abi_tick_ExchangeView>,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.UintPtr,
+    ffi.Uint8,
+    ffi.Uint8,
+    ffi.Uint8,
+  )
+>(symbol: 'server_native_zig_reactor_respond_start')
+external void server_native_zig_reactor_respond_start(
+  ffi.Pointer<abi_tick_ExchangeView> view,
+  ffi.Pointer<ffi.Uint8> data,
+  int len,
+  int close_after,
+  int chunked,
+  int detach,
+);
+
+@ffi.Native<
+  ffi.Void Function(
+    ffi.Pointer<abi_tick_ExchangeView>,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.UintPtr,
+  )
+>(symbol: 'server_native_zig_reactor_respond_chunk')
+external void server_native_zig_reactor_respond_chunk(
+  ffi.Pointer<abi_tick_ExchangeView> view,
+  ffi.Pointer<ffi.Uint8> data,
+  int len,
+);
+
+@ffi.Native<ffi.Void Function(ffi.Pointer<abi_tick_ExchangeView>)>(
+  symbol: 'server_native_zig_reactor_respond_end',
+)
+external void server_native_zig_reactor_respond_end(
+  ffi.Pointer<abi_tick_ExchangeView> view,
+);
+
+@ffi.Native<ffi.Void Function(ffi.Pointer<abi_tick_ExchangeView>)>(
+  symbol: 'server_native_zig_reactor_abort',
+)
+external void server_native_zig_reactor_abort(
+  ffi.Pointer<abi_tick_ExchangeView> view,
+);
+
+@ffi.Native<
+  ffi.Void Function(ffi.Pointer<abi_tick_ExchangeView>, ffi.UintPtr, ffi.Uint8)
+>(symbol: 'server_native_zig_reactor_respond_inline')
+external void server_native_zig_reactor_respond_inline(
+  ffi.Pointer<abi_tick_ExchangeView> view,
+  int len,
+  int close_after,
+);
+
+final class abi_tick_ExchangeView extends ffi.Opaque {}

@@ -9,6 +9,13 @@ part of 'bridge_runtime.dart';
 final class _BridgeHttpHeaders implements HttpHeaders {
   final Map<String, List<String>> _headers = <String, List<String>>{};
   final Map<String, String> _originalNames = <String, String>{};
+
+  /// Template whose value lists are shared by [applyDefaultsFrom]
+  /// (copy-on-write: [add]/[remove] copy before mutating in place).
+  /// Sharing is only safe because template `set` replaces lists; a
+  /// template `add` during an in-flight request would be visible to
+  /// that response, matching the live-template semantics elsewhere.
+  _BridgeHttpHeaders? _sharedDefaults;
   final Set<String> _noFolding = <String>{HttpHeaders.setCookieHeader};
   int _flattenedHeaderValueCount = 0;
 
@@ -22,8 +29,28 @@ final class _BridgeHttpHeaders implements HttpHeaders {
   bool _persistentConnection = true;
   bool _chunkedTransferEncoding = false;
 
+  // Computed fields above are refreshed lazily on read: mutations only
+  // mark the affected field dirty, so handlers that set headers without
+  // reading typed getters back never pay for parsing (ContentType,
+  // HttpDate, token scans). Setters assign then mutate the map, which
+  // re-dirties the field, preserving the parse-on-read round-trip.
+  bool _dateDirty = false;
+  bool _expiresDirty = false;
+  bool _ifModifiedSinceDirty = false;
+  bool _hostDirty = false;
+  bool _contentTypeDirty = false;
+  bool _contentLengthDirty = false;
+  bool _persistentDirty = false;
+  bool _chunkedDirty = false;
+
   @override
-  DateTime? get date => _date;
+  DateTime? get date {
+    if (_dateDirty) {
+      _date = _parseHttpDate(_headers[HttpHeaders.dateHeader]);
+      _dateDirty = false;
+    }
+    return _date;
+  }
 
   @override
   set date(DateTime? value) {
@@ -35,7 +62,13 @@ final class _BridgeHttpHeaders implements HttpHeaders {
   }
 
   @override
-  DateTime? get expires => _expires;
+  DateTime? get expires {
+    if (_expiresDirty) {
+      _expires = _parseHttpDate(_headers[HttpHeaders.expiresHeader]);
+      _expiresDirty = false;
+    }
+    return _expires;
+  }
 
   @override
   set expires(DateTime? value) {
@@ -47,7 +80,15 @@ final class _BridgeHttpHeaders implements HttpHeaders {
   }
 
   @override
-  DateTime? get ifModifiedSince => _ifModifiedSince;
+  DateTime? get ifModifiedSince {
+    if (_ifModifiedSinceDirty) {
+      _ifModifiedSince = _parseHttpDate(
+        _headers[HttpHeaders.ifModifiedSinceHeader],
+      );
+      _ifModifiedSinceDirty = false;
+    }
+    return _ifModifiedSince;
+  }
 
   @override
   set ifModifiedSince(DateTime? value) {
@@ -59,7 +100,10 @@ final class _BridgeHttpHeaders implements HttpHeaders {
   }
 
   @override
-  String? get host => _host;
+  String? get host {
+    _ensureHostComputed();
+    return _host;
+  }
 
   @override
   set host(String? value) {
@@ -68,7 +112,10 @@ final class _BridgeHttpHeaders implements HttpHeaders {
   }
 
   @override
-  int? get port => _port;
+  int? get port {
+    _ensureHostComputed();
+    return _port;
+  }
 
   @override
   set port(int? value) {
@@ -77,16 +124,61 @@ final class _BridgeHttpHeaders implements HttpHeaders {
   }
 
   @override
-  ContentType? get contentType => _contentType;
+  ContentType? get contentType {
+    if (_contentTypeDirty) {
+      _contentTypeDirty = false;
+      final values = _headers[HttpHeaders.contentTypeHeader];
+      if (values == null || values.isEmpty) {
+        _contentType = null;
+      } else {
+        final raw = values.last;
+        // Single-entry memo: handlers typically repeat one content type
+        // per response, and parse() dominates the getter on that path.
+        if (raw == _cachedContentTypeString) {
+          _contentType = _cachedContentType;
+        } else {
+          try {
+            _contentType = ContentType.parse(raw);
+          } catch (_) {
+            _contentType = null;
+          }
+          _cachedContentType = _contentType;
+          _cachedContentTypeString = raw;
+        }
+      }
+    }
+    return _contentType;
+  }
+
+  static String? _cachedContentTypeString;
+  static ContentType? _cachedContentType;
+  static ContentType? _cachedToStringInstance;
+  static String? _cachedToStringValue;
 
   @override
   set contentType(ContentType? value) {
     _contentType = value;
-    _setSingleValue(HttpHeaders.contentTypeHeader, value?.toString());
+    if (value != null && value == _cachedToStringInstance) {
+      _setSingleValue(HttpHeaders.contentTypeHeader, _cachedToStringValue);
+      return;
+    }
+    final text = value?.toString();
+    _cachedToStringInstance = value;
+    _cachedToStringValue = text;
+    _setSingleValue(HttpHeaders.contentTypeHeader, text);
   }
 
   @override
-  int get contentLength => _contentLength;
+  int get contentLength {
+    if (_contentLengthDirty) {
+      _contentLengthDirty = false;
+      final values = _headers[HttpHeaders.contentLengthHeader];
+      _contentLength = values == null || values.isEmpty
+          ? -1
+          : int.tryParse(values.last.trim()) ?? -1;
+    }
+    return _contentLength;
+  }
 
   @override
   set contentLength(int value) {
@@ -99,11 +191,24 @@ final class _BridgeHttpHeaders implements HttpHeaders {
   }
 
   @override
-  bool get persistentConnection => _persistentConnection;
+  bool get persistentConnection {
+    if (_persistentDirty) {
+      _persistentDirty = false;
+      final values = _headers[HttpHeaders.connectionHeader];
+      if (values == null || values.isEmpty) {
+        _persistentConnection = true;
+      } else if (_containsTokenIgnoreCase(values, 'close')) {
+        _persistentConnection = false;
+      } else if (_containsTokenIgnoreCase(values, 'keep-alive')) {
+        _persistentConnection = true;
+      }
+    }
+    return _persistentConnection;
+  }
 
   @override
   set persistentConnection(bool value) {
-    if (value == _persistentConnection) {
+    if (value == persistentConnection) {
       return;
     }
     _persistentConnection = value;
@@ -116,7 +221,15 @@ final class _BridgeHttpHeaders implements HttpHeaders {
   }
 
   @override
-  bool get chunkedTransferEncoding => _chunkedTransferEncoding;
+  bool get chunkedTransferEncoding {
+    if (_chunkedDirty) {
+      _chunkedDirty = false;
+      final values = _headers[HttpHeaders.transferEncodingHeader];
+      _chunkedTransferEncoding =
+          values != null && _containsTokenIgnoreCase(values, 'chunked');
+    }
+    return _chunkedTransferEncoding;
+  }
 
   @override
   set chunkedTransferEncoding(bool value) {
@@ -152,7 +265,14 @@ final class _BridgeHttpHeaders implements HttpHeaders {
   @override
   void add(String name, Object value, {bool preserveHeaderCase = false}) {
     final normalized = _normalize(name);
-    final values = _headers.putIfAbsent(normalized, () => <String>[]);
+    var values = _headers[normalized];
+    if (values == null) {
+      values = <String>[];
+      _headers[normalized] = values;
+    } else if (identical(values, _sharedDefaults?._headers[normalized])) {
+      values = List<String>.of(values);
+      _headers[normalized] = values;
+    }
     var addedCount = 0;
     if (value is Iterable<Object?> && value is! String) {
       for (final item in value) {
@@ -186,9 +306,13 @@ final class _BridgeHttpHeaders implements HttpHeaders {
   @override
   void remove(String name, Object value) {
     final normalized = _normalize(name);
-    final values = _headers[normalized];
+    var values = _headers[normalized];
     if (values == null) {
       return;
+    }
+    if (identical(values, _sharedDefaults?._headers[normalized])) {
+      values = List<String>.of(values);
+      _headers[normalized] = values;
     }
     final toRemove = _valueToString(value);
     final before = values.length;
@@ -244,6 +368,14 @@ final class _BridgeHttpHeaders implements HttpHeaders {
     _contentLength = -1;
     _persistentConnection = true;
     _chunkedTransferEncoding = false;
+    _dateDirty = false;
+    _expiresDirty = false;
+    _ifModifiedSinceDirty = false;
+    _hostDirty = false;
+    _contentTypeDirty = false;
+    _contentLengthDirty = false;
+    _persistentDirty = false;
+    _chunkedDirty = false;
   }
 
   /// Total number of flattened header pairs (including repeated values).
@@ -303,6 +435,70 @@ final class _BridgeHttpHeaders implements HttpHeaders {
     return offset;
   }
 
+  /// Replaces each header in [template] with a copy of its values,
+  /// mirroring removeAll + add per entry (names normalized). The
+  /// fresh-headers path shares the template's lists copy-on-write
+  /// (see [_sharedDefaults]); later applies copy.
+  void applyDefaultsFrom(_BridgeHttpHeaders template) {
+    if (_headers.isEmpty &&
+        _originalNames.isEmpty &&
+        _flattenedHeaderValueCount == 0) {
+      // Fresh headers (the per-request policy path): nothing is
+      // displaced, so counts just accumulate. Original names equal
+      // the normalized keys here, so _originalNames stays empty and
+      // lookups fall back to the key.
+      final share = _sharedDefaults == null;
+      if (share) _sharedDefaults = template;
+      for (final entry in template._headers.entries) {
+        final key = entry.key;
+        final values = entry.value;
+        _headers[key] = share ? values : List<String>.of(values);
+        _flattenedHeaderValueCount += values.length;
+        _updateComputedFields(key);
+      }
+      return;
+    }
+    for (final entry in template._headers.entries) {
+      final key = entry.key;
+      final values = entry.value;
+      final previous = _headers[key];
+      if (previous != null) {
+        _flattenedHeaderValueCount -= previous.length;
+      }
+      _headers[key] = List<String>.of(values);
+      _originalNames[key] = key;
+      _flattenedHeaderValueCount += values.length;
+      _updateComputedFields(key);
+    }
+  }
+
+  /// Appends all header pairs to growable lists (single pass; for hot
+  /// streaming paths that would otherwise count, allocate, then fill).
+  void appendFlattenedHeaderPairs(
+    List<String> headerNames,
+    List<String> headerValues,
+  ) {
+    for (final entry in _headers.entries) {
+      if (entry.key == HttpHeaders.transferEncodingHeader) {
+        continue;
+      }
+      final originalName = _originalNames[entry.key] ?? entry.key;
+      final values = entry.value;
+      if (values.isEmpty) {
+        continue;
+      }
+      if (_shouldFoldHeader(entry.key)) {
+        headerNames.add(originalName);
+        headerValues.add(values.length == 1 ? values.first : values.join(', '));
+        continue;
+      }
+      for (final value in values) {
+        headerNames.add(originalName);
+        headerValues.add(value);
+      }
+    }
+  }
+
   @pragma('vm:prefer-inline')
   bool _shouldFoldHeader(String normalizedName) {
     return !_noFolding.contains(normalizedName);
@@ -360,84 +556,79 @@ final class _BridgeHttpHeaders implements HttpHeaders {
     );
   }
 
-  /// Refreshes typed header cache fields after [key] changes.
+  /// Marks the typed cache field(s) for [key] stale; recomputation is
+  /// deferred to the matching getter.
   void _updateComputedFields(String key) {
-    final values = _headers[key];
     switch (key) {
       case HttpHeaders.contentLengthHeader:
-        _contentLength = values == null || values.isEmpty
-            ? -1
-            : int.tryParse(values.last.trim()) ?? -1;
-        return;
+        _contentLengthDirty = true;
       case HttpHeaders.contentTypeHeader:
-        if (values == null || values.isEmpty) {
-          _contentType = null;
-          return;
-        }
-        try {
-          _contentType = ContentType.parse(values.last);
-        } catch (_) {
-          _contentType = null;
-        }
-        return;
+        _contentTypeDirty = true;
       case HttpHeaders.hostHeader:
-        if (values == null || values.isEmpty) {
-          _host = null;
-          _port = null;
-          return;
-        }
-        final hostValue = values.last;
-        final colonIndex = hostValue.lastIndexOf(':');
-        if (colonIndex != -1 &&
-            colonIndex < hostValue.length - 1 &&
-            int.tryParse(hostValue.substring(colonIndex + 1)) != null) {
-          _host = hostValue.substring(0, colonIndex);
-          _port = int.tryParse(hostValue.substring(colonIndex + 1));
-          return;
-        }
-        _host = hostValue;
-        _port = null;
-        return;
+        _hostDirty = true;
       case HttpHeaders.dateHeader:
-        _date = _parseHttpDate(values);
-        return;
+        _dateDirty = true;
       case HttpHeaders.expiresHeader:
-        _expires = _parseHttpDate(values);
-        return;
+        _expiresDirty = true;
       case HttpHeaders.ifModifiedSinceHeader:
-        _ifModifiedSince = _parseHttpDate(values);
-        return;
+        _ifModifiedSinceDirty = true;
       case HttpHeaders.transferEncodingHeader:
-        if (values == null) {
-          _chunkedTransferEncoding = false;
-          return;
-        }
-        _chunkedTransferEncoding = _containsTokenIgnoreCase(values, 'chunked');
-        return;
+        _chunkedDirty = true;
       case HttpHeaders.connectionHeader:
-        if (values == null || values.isEmpty) {
-          _persistentConnection = true;
-          return;
-        }
-        if (_containsTokenIgnoreCase(values, 'close')) {
-          _persistentConnection = false;
-          return;
-        }
-        if (_containsTokenIgnoreCase(values, 'keep-alive')) {
-          _persistentConnection = true;
-        }
-        return;
+        _persistentDirty = true;
     }
+  }
+
+  void _ensureHostComputed() {
+    if (!_hostDirty) return;
+    _hostDirty = false;
+    final values = _headers[HttpHeaders.hostHeader];
+    if (values == null || values.isEmpty) {
+      _host = null;
+      _port = null;
+      return;
+    }
+    final hostValue = values.last;
+    final colonIndex = hostValue.lastIndexOf(':');
+    if (colonIndex != -1 &&
+        colonIndex < hostValue.length - 1 &&
+        int.tryParse(hostValue.substring(colonIndex + 1)) != null) {
+      _host = hostValue.substring(0, colonIndex);
+      _port = int.tryParse(hostValue.substring(colonIndex + 1));
+      return;
+    }
+    _host = hostValue;
+    _port = null;
   }
 
   bool _containsTokenIgnoreCase(List<String> values, String token) {
     final target = _asciiLower(token);
-    for (var i = 0; i < values.length; i++) {
-      for (final part in values[i].split(',')) {
-        final normalizedPart = _asciiLower(part.trim());
-        if (normalizedPart.isNotEmpty && normalizedPart == target) {
-          return true;
+    for (final value in values) {
+      var start = 0;
+      while (start < value.length) {
+        var end = value.indexOf(',', start);
+        if (end < 0) end = value.length;
+        var a = start;
+        var b = end;
+        while (a < b && (value[a] == ' ' || value[a] == '\t')) {
+          a++;
         }
+        while (b > a && (value[b - 1] == ' ' || value[b - 1] == '\t')) {
+          b--;
+        }
+        if (b - a == target.length && b > a) {
+          var matches = true;
+          for (var i = 0; i < target.length; i++) {
+            var code = value.codeUnitAt(a + i);
+            if (code >= 0x41 && code <= 0x5a) code += 32;
+            if (code != target.codeUnitAt(i)) {
+              matches = false;
+              break;
+            }
+          }
+          if (matches) return true;
+        }
+        start = end + 1;
       }
     }
     return false;

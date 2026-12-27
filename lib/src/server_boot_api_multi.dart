@@ -32,9 +32,7 @@ final class NativeMultiServer {
   /// For `port == 0`, a shared ephemeral port is reserved first so both
   /// loopback listeners use the same port.
   ///
-  /// Set [nativeCallback] to `true` (default) to use native request callbacks
-  /// instead of bridge-socket transport. Provide [shutdownSignal] to terminate
-  /// the server without OS signals.
+  /// Provide [shutdownSignal] to terminate the server without OS signals.
   static Future<void> loopback(
     BridgeHttpHandler handler,
     int port, {
@@ -44,7 +42,6 @@ final class NativeMultiServer {
     bool shared = false,
     bool http2 = false,
     bool http3 = true,
-    bool nativeCallback = true,
     Future<void>? shutdownSignal,
   }) async {
     final binds = await _loopbackBinds(port);
@@ -57,7 +54,6 @@ final class NativeMultiServer {
       shared: shared,
       http2: http2,
       http3: http3,
-      nativeCallback: nativeCallback,
       shutdownSignal: shutdownSignal,
     );
   }
@@ -67,9 +63,7 @@ final class NativeMultiServer {
   /// For `port == 0`, a shared ephemeral port is reserved first so both
   /// loopback listeners use the same port.
   ///
-  /// Set [nativeCallback] to `true` (default) to use native request callbacks
-  /// instead of bridge-socket transport. Provide [shutdownSignal] to terminate
-  /// the server without OS signals.
+  /// Provide [shutdownSignal] to terminate the server without OS signals.
   static Future<void> loopbackSecure(
     BridgeHttpHandler handler,
     int port, {
@@ -82,7 +76,6 @@ final class NativeMultiServer {
     bool shared = false,
     bool http2 = false,
     bool http3 = true,
-    bool nativeCallback = true,
     Future<void>? shutdownSignal,
   }) async {
     final binds = await _loopbackBinds(port);
@@ -98,7 +91,6 @@ final class NativeMultiServer {
       shared: shared,
       http2: http2,
       http3: http3,
-      nativeCallback: nativeCallback,
       shutdownSignal: shutdownSignal,
     );
   }
@@ -110,9 +102,7 @@ final class NativeMultiServer {
   /// For `'any'` listens on [InternetAddress.anyIPv6] when IPv6 is available,
   /// else [InternetAddress.anyIPv4].
   ///
-  /// Set [nativeCallback] to `true` (default) to use native request callbacks
-  /// instead of bridge-socket transport. Provide [shutdownSignal] to terminate
-  /// the server without OS signals.
+  /// Provide [shutdownSignal] to terminate the server without OS signals.
   static Future<void> bind(
     BridgeHttpHandler handler,
     Object address,
@@ -123,7 +113,6 @@ final class NativeMultiServer {
     bool shared = false,
     bool http2 = false,
     bool http3 = true,
-    bool nativeCallback = true,
     Future<void>? shutdownSignal,
   }) async {
     final normalized = _normalizeBindHost(address, 'address');
@@ -137,7 +126,6 @@ final class NativeMultiServer {
         shared: shared,
         http2: http2,
         http3: http3,
-        nativeCallback: nativeCallback,
         shutdownSignal: shutdownSignal,
       );
     }
@@ -153,7 +141,6 @@ final class NativeMultiServer {
         shared: shared,
         http2: http2,
         http3: http3,
-        nativeCallback: nativeCallback,
         shutdownSignal: shutdownSignal,
       );
     }
@@ -167,7 +154,6 @@ final class NativeMultiServer {
       shared: shared,
       http2: http2,
       http3: http3,
-      nativeCallback: nativeCallback,
       shutdownSignal: shutdownSignal,
     );
   }
@@ -179,9 +165,7 @@ final class NativeMultiServer {
   /// For `'any'` listens on [InternetAddress.anyIPv6] when IPv6 is available,
   /// else [InternetAddress.anyIPv4].
   ///
-  /// Set [nativeCallback] to `true` (default) to use native request callbacks
-  /// instead of bridge-socket transport. Provide [shutdownSignal] to terminate
-  /// the server without OS signals.
+  /// Provide [shutdownSignal] to terminate the server without OS signals.
   static Future<void> bindSecure(
     BridgeHttpHandler handler,
     Object address,
@@ -195,7 +179,6 @@ final class NativeMultiServer {
     bool shared = false,
     bool http2 = false,
     bool http3 = true,
-    bool nativeCallback = true,
     Future<void>? shutdownSignal,
   }) async {
     final normalized = _normalizeBindHost(address, 'address');
@@ -212,7 +195,6 @@ final class NativeMultiServer {
         shared: shared,
         http2: http2,
         http3: http3,
-        nativeCallback: nativeCallback,
         shutdownSignal: shutdownSignal,
       );
     }
@@ -231,7 +213,6 @@ final class NativeMultiServer {
         shared: shared,
         http2: http2,
         http3: http3,
-        nativeCallback: nativeCallback,
         shutdownSignal: shutdownSignal,
       );
     }
@@ -248,7 +229,6 @@ final class NativeMultiServer {
       shared: shared,
       http2: http2,
       http3: http3,
-      nativeCallback: nativeCallback,
       shutdownSignal: shutdownSignal,
     );
   }

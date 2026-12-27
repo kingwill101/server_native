@@ -14,17 +14,20 @@ final class BridgeHttpRuntime {
   Future<void> handleStream({
     required BridgeRequestFrame frame,
     required Stream<Uint8List> bodyStream,
-    required Future<void> Function(BridgeResponseFrame frame) onResponseStart,
-    required Future<void> Function(Uint8List chunkBytes) onResponseChunk,
+    required FutureOr<void> Function(BridgeResponseFrame frame) onResponseStart,
+    required FutureOr<void> Function(Uint8List chunkBytes) onResponseChunk,
     void Function(BridgeDetachedSocket detachedSocket)? onDetachedSocket,
+    bool bufferUntilClose = false,
   }) async {
-    final connectionInfo = BridgeConnectionInfo.fromRequestFrame(frame);
+    final connectionInfo =
+        frame.connectionInfo ?? BridgeConnectionInfo.fromRequestFrame(frame);
     final response = BridgeStreamingHttpResponse(
       onStart: onResponseStart,
       onChunk: onResponseChunk,
       requestMethod: frame.method,
       connectionInfo: connectionInfo,
       onDetachedSocket: onDetachedSocket,
+      bufferUntilClose: bufferUntilClose,
     );
     final request = BridgeHttpRequest(
       frame: frame,
@@ -41,7 +44,8 @@ final class BridgeHttpRuntime {
 
   /// Handles a full single-frame request and returns a full response frame.
   Future<BridgeResponseFrame> handleFrame(BridgeRequestFrame frame) async {
-    final connectionInfo = BridgeConnectionInfo.fromRequestFrame(frame);
+    final connectionInfo =
+        frame.connectionInfo ?? BridgeConnectionInfo.fromRequestFrame(frame);
     final response = BridgeHttpResponse(
       requestMethod: frame.method,
       connectionInfo: connectionInfo,

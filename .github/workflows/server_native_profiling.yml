@@ -1,0 +1,238 @@
+name: server_native Profiling
+
+# Manual-dispatch profiling run: Linux perf (Zig/native stacks) plus a
+# Dart VM CPU-profile capture (named Dart functions) over the same load
+# window against example/devtools_profile_server.dart. Artifacts land in
+# profiling-out/: perf.data, perf-report.txt, perf-script.txt,
+# folded-stacks.txt, cpu-profile.txt/json, cpu-samples.json, load.json.
+# For flamegraphs, feed folded-stacks.txt to flamegraph.pl. Apple
+# Instruments cannot profile this stack (Linux-only transport, and Dart
+# JIT frames do not symbolicate there); this workflow is the CI
+# equivalent.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Profile server mode'
+        required: true
+        default: direct
+        type: choice
+        options:
+          - direct
+          - http
+      endpoint:
+        description: 'Endpoint to load'
+        required: false
+        default: '/health'
+      duration_seconds:
+        description: 'Profile/load window in seconds'
+        required: false
+        default: '20'
+      connections:
+        description: 'Concurrent keep-alive connections'
+        required: false
+        default: '128'
+
+permissions:
+  contents: read
+
+jobs:
+  profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      MODE: ${{ inputs.mode || 'direct' }}
+      ENDPOINT: ${{ inputs.endpoint || '/health' }}
+      DURATION: ${{ inputs.duration_seconds || '20' }}
+      CONNECTIONS: ${{ inputs.connections || '128' }}
+      PORT: '18080'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Dart
+        uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+
+      - name: Set up Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+
+      - name: Install perf tools
+        continue-on-error: true
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq linux-tools-generic linux-tools-common || true
+          PERF_PATH=$(command -v perf || true)
+          if [ -z "$PERF_PATH" ]; then
+            PERF_PATH=$(find /usr/lib -maxdepth 3 -path '*/linux-tools-*/perf' 2>/dev/null | sort -V | tail -1 || true)
+          fi
+          echo "PERF=$PERF_PATH" >> "$GITHUB_ENV"
+          echo "perf binary: ${PERF_PATH:-none}" >> "$GITHUB_STEP_SUMMARY"
+          sudo sysctl -w kernel.perf_event_paranoid=-1 || true
+          sudo sysctl -w kernel.perf_event_max_stack=-1 || true
+
+      - name: Get dependencies
+        run: dart pub get
+
+      - name: Build unstripped native library for profiling
+        run: |
+          cd zig
+          zig build -Doptimize=ReleaseFast --prefix "$RUNNER_TEMP/zig-prof"
+          cp "$RUNNER_TEMP/zig-prof/lib/libserver_native_zig.so" ../binary/linux-x64/libserver_native_zig.so
+          file ../binary/linux-x64/libserver_native_zig.so
+
+      - name: Start profile server
+        run: |
+          mkdir -p profiling-out
+          # `dart run` executes build hooks so the native asset resolves
+          # (direct file execution skips hooks; a compiled .dill loses
+          # the asset manifest at runtime). --observe before `run` is
+          # forwarded to the server VM.
+          dart --observe=0/127.0.0.1 run example/devtools_profile_server.dart --mode="$MODE" --host=127.0.0.1 --port="$PORT" > profiling-out/server.log 2>&1 &
+          echo $! > profiling-out/server.pid
+          for _ in $(seq 1 90); do
+            if grep -q 'VM service is listening' profiling-out/server.log; then
+              break
+            fi
+            sleep 1
+          done
+          HTTP_URI=$(grep -oE 'http://127\.0\.0\.1:[0-9]+/[^ ]+/' profiling-out/server.log | head -1 || true)
+          WS_URI="$(printf %s "$HTTP_URI" | sed 's|^http:|ws:|')ws"
+          echo "WS_URI=$WS_URI" >> "$GITHUB_ENV"
+          test -n "$HTTP_URI"
+          for _ in $(seq 1 60); do
+            if curl -fsS "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS "http://127.0.0.1:$PORT/health"
+          echo
+          # `dart run` forks: resolve the actual server pid (the listening
+          # socket owner) for perf attachment.
+          ss -ltnp 2>/dev/null | grep ":$PORT " | grep -oE 'pid=[0-9]+' | head -1 | cut -d= -f2 > profiling-out/server-real.pid || true
+          test -s profiling-out/server-real.pid || cp profiling-out/server.pid profiling-out/server-real.pid
+
+      - name: Diagnose profile server startup
+        if: always()
+        continue-on-error: true
+        run: |
+          cat > profiling-out/diag.dart <<'DART'
+          import 'dart:convert';
+          import 'dart:io';
+          import 'package:vm_service/vm_service.dart';
+          import 'package:vm_service/vm_service_io.dart';
+          Future<void> main(List<String> args) async {
+            final service = await vmServiceConnectUri(args.first);
+            final vm = await service.getVM();
+            final iso = await service.getIsolate(vm.isolates!.first.id!);
+            final ev = iso.pauseEvent;
+            final ex = ev?.exception;
+            String? cls;
+            try { cls = (ex as dynamic)?.classRef?.name?.toString(); } catch (_) {}
+            stdout.writeln('DIAG kind=${ev?.kind} class=$cls topFrame=${ev?.topFrame?.function?.name}');
+            if (ex is InstanceRef) {
+              final obj = await service.getObject(iso.id!, ex.id!);
+              stdout.writeln('DIAG exceptionJson=${jsonEncode(ex.toJson())}');
+              if (obj is Instance) {
+                stdout.writeln('DIAG valueAsString=${obj.valueAsString}');
+                for (final f in obj.fields ?? const <BoundField>[]) {
+                  final v = f.value;
+                  stdout.writeln('DIAG field ${f.name} = ${jsonEncode((v as dynamic)?.toJson())}');
+                  if (v is InstanceRef && v.classRef?.name == 'String') {
+                    final sv = await service.getObject(iso.id!, v.id!);
+                    if (sv is Instance) {
+                      stdout.writeln('DIAG fieldValue ${f.name} = ${sv.valueAsString}');
+                    }
+                  }
+                }
+              }
+            }
+            if (ev?.kind == 'PauseException') {
+              await service.resume(iso.id!);
+              await Future<void>.delayed(const Duration(seconds: 2));
+            }
+            await service.dispose();
+          }
+          DART
+          dart --packages="$PWD/.dart_tool/package_config.json" profiling-out/diag.dart "$WS_URI" > profiling-out/diag.log 2>&1 || true
+          sleep 2
+          cat profiling-out/diag.log || true
+          tail -30 profiling-out/server.log || true
+
+      - name: Warm up
+        run: |
+          dart run tool/profile_load.dart --port="$PORT" --path="$ENDPOINT" --duration=3s --connections="$CONNECTIONS" | tee profiling-out/warmup-load.json
+
+      - name: Profile under load (perf + VM CPU capture)
+        run: |
+          # shellcheck disable=SC2024 # log redirects intentionally stay runner-owned
+          if [ -n "${PERF:-}" ] && [ -x "$PERF" ]; then
+            sudo "$PERF" record -g --call-graph dwarf -o profiling-out/perf.data -p "$(cat profiling-out/server-real.pid 2>/dev/null || cat profiling-out/server.pid)" > profiling-out/perf-record.log 2>&1 &
+            echo $! > profiling-out/perf.pid
+            sleep 2
+          else
+            echo "perf unavailable; skipping native capture" | tee profiling-out/perf-record.log
+          fi
+          dart run tool/cpu_profile_capture.dart --uri="$WS_URI" --duration="${DURATION}s" --out-dir=profiling-out > profiling-out/cpu-capture.log 2>&1 &
+          CAPTURE_PID=$!
+          dart run tool/profile_load.dart --port="$PORT" --path="$ENDPOINT" --duration="${DURATION}s" --connections="$CONNECTIONS" | tee profiling-out/load.json
+          wait "$CAPTURE_PID" || echo "cpu capture failed (see cpu-capture.log)"
+          if [ -f profiling-out/perf.pid ]; then
+            kill -INT "$(cat profiling-out/perf.pid)" 2>/dev/null || true
+            wait "$(cat profiling-out/perf.pid)" 2>/dev/null || true
+          fi
+
+      - name: Render perf reports
+        if: always()
+        run: |
+          # shellcheck disable=SC2024 # log redirects intentionally stay runner-owned
+          if [ -f profiling-out/perf.data ] && [ -n "${PERF:-}" ] && [ -x "$PERF" ]; then
+            sudo chmod 644 profiling-out/perf.data || true
+            sudo "$PERF" report -i profiling-out/perf.data --stdio > profiling-out/perf-report.txt 2>&1 || true
+            sudo "$PERF" script -i profiling-out/perf.data > profiling-out/perf-script.txt 2>&1 || true
+            python3 tool/perf_fold.py profiling-out/perf-script.txt > profiling-out/folded-stacks.txt || true
+          fi
+
+      - name: Summarize
+        if: always()
+        run: |
+          {
+            echo "## server_native profiling ($MODE $ENDPOINT, ${DURATION}s, $CONNECTIONS conns)"
+            echo
+            echo '### Load'
+            echo '```json'
+            cat profiling-out/load.json 2>/dev/null || echo 'load.json missing (see logs)'
+            echo '```'
+            echo
+            echo '### Dart CPU profile'
+            echo '```text'
+            head -45 profiling-out/cpu-profile.txt 2>/dev/null || cat profiling-out/cpu-capture.log 2>/dev/null || echo 'cpu profile missing'
+            echo '```'
+            echo
+            echo '### perf folded stacks (top 30)'
+            echo '```text'
+            head -30 profiling-out/folded-stacks.txt 2>/dev/null || head -30 profiling-out/perf-report.txt 2>/dev/null || echo 'perf output missing (see perf-record.log)'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stop profile server
+        if: always()
+        run: |
+          if [ -f profiling-out/server.pid ]; then
+            kill "$(cat profiling-out/server.pid)" 2>/dev/null || true
+          fi
+          pkill -f devtools_profile_server 2>/dev/null || true
+
+      - name: Upload profiling artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: server_native-profiling-${{ env.MODE }}-${{ github.run_id }}
+          path: profiling-out/
+          if-no-files-found: warn
+          retention-days: 14

@@ -17,7 +17,6 @@ final class _BenchmarkOptions {
     required this.warmup,
     required this.iterations,
     required this.framework,
-    required this.nativeCallback,
     required this.jsonOutput,
   });
 
@@ -26,7 +25,6 @@ final class _BenchmarkOptions {
   final int warmup;
   final int iterations;
   final String framework;
-  final bool nativeCallback;
   final bool jsonOutput;
 }
 
@@ -109,7 +107,7 @@ void main(List<String> args) async {
   stdout.writeln(
     'Benchmark options: requests=${options.requests}, concurrency=${options.concurrency}, '
     'warmup=${options.warmup}, iterations=${options.iterations}, '
-    'framework=${options.framework}, nativeCallback=${options.nativeCallback}',
+    'framework=${options.framework}',
   );
 
   final summaries = <_CaseSummary>[];
@@ -178,7 +176,6 @@ void main(List<String> args) async {
           'warmup': options.warmup,
           'iterations': options.iterations,
           'framework': options.framework,
-          'nativeCallback': options.nativeCallback,
         },
         'results': summaries.map((summary) => summary.toJson()).toList(),
       }),
@@ -210,23 +207,19 @@ Map<String, _ServerFactory> _buildCases(_BenchmarkOptions options) {
   final cases = <String, _ServerFactory>{};
   if (includeDartIo) {
     cases['dart_io_io'] = _startDartIoIo;
-    cases['dart_io_native'] = () =>
-        _startDartIoNative(nativeCallback: options.nativeCallback);
+    cases['dart_io_native'] = () => _startDartIoNative();
   }
   if (includeRouted) {
     cases['routed_io'] = _startRoutedIo;
-    cases['routed_native'] = () =>
-        _startRoutedNative(nativeCallback: options.nativeCallback);
+    cases['routed_native'] = () => _startRoutedNative();
   }
   if (includeRelic) {
     cases['relic_io'] = _startRelicIo;
-    cases['relic_native'] = () =>
-        _startRelicNative(nativeCallback: options.nativeCallback);
+    cases['relic_native'] = () => _startRelicNative();
   }
   if (includeShelf) {
     cases['shelf_io'] = _startShelfIo;
-    cases['shelf_native'] = () =>
-        _startShelfNative(nativeCallback: options.nativeCallback);
+    cases['shelf_native'] = () => _startShelfNative();
   }
   if (includeNativeDirect) {
     cases['native_direct_zig'] = _startNativeDirectZig;
@@ -247,14 +240,11 @@ Future<_RunningServer> _startDartIoIo() async {
   );
 }
 
-Future<_RunningServer> _startDartIoNative({
-  required bool nativeCallback,
-}) async {
+Future<_RunningServer> _startDartIoNative() async {
   final server = await NativeHttpServer.bind(
     InternetAddress.loopbackIPv4,
     0,
     http3: false,
-    nativeCallback: nativeCallback,
   );
   final subscription = server.listen(_handleDartIoRequest);
   final baseUri = Uri.parse('http://127.0.0.1:${server.port}');
@@ -301,9 +291,7 @@ Future<_RunningServer> _startRoutedIo() async {
   );
 }
 
-Future<_RunningServer> _startRoutedNative({
-  required bool nativeCallback,
-}) async {
+Future<_RunningServer> _startRoutedNative() async {
   final engine = Engine()
     ..get('/health', (ctx) async {
       await ctx.response.json(<String, Object>{'ok': true});
@@ -313,7 +301,6 @@ Future<_RunningServer> _startRoutedNative({
     InternetAddress.loopbackIPv4,
     0,
     http3: false,
-    nativeCallback: nativeCallback,
   );
   final subscription = server.listen((request) {
     // ignore: discarded_futures
@@ -338,13 +325,12 @@ Future<_RunningServer> _startRelicIo() async {
   return _RunningServer(baseUri: baseUri, close: () => app.close());
 }
 
-Future<_RunningServer> _startRelicNative({required bool nativeCallback}) async {
+Future<_RunningServer> _startRelicNative() async {
   final app = _buildRelicApp();
   final server = await NativeHttpServer.bind(
     InternetAddress.loopbackIPv4,
     0,
     http3: false,
-    nativeCallback: nativeCallback,
   );
   await app.run(() => IOAdapter(server));
   final baseUri = Uri.parse('http://127.0.0.1:${server.port}');
@@ -374,12 +360,11 @@ Future<_RunningServer> _startShelfIo() async {
   );
 }
 
-Future<_RunningServer> _startShelfNative({required bool nativeCallback}) async {
+Future<_RunningServer> _startShelfNative() async {
   final server = await NativeHttpServer.bind(
     InternetAddress.loopbackIPv4,
     0,
     http3: false,
-    nativeCallback: nativeCallback,
   );
   shelf_io.serveRequests(server, _shelfHandler);
   final baseUri = Uri.parse('http://127.0.0.1:${server.port}');
@@ -393,8 +378,6 @@ Future<_RunningServer> _startNativeDirectZig() async {
   final proxy = NativeProxyServer.start(
     host: InternetAddress.loopbackIPv4.address,
     port: 0,
-    backendHost: InternetAddress.loopbackIPv4.address,
-    backendPort: 9,
     benchmarkMode: benchmarkModeStaticNativeDirect,
   );
   final baseUri = Uri.parse('http://127.0.0.1:${proxy.port}');
@@ -522,7 +505,6 @@ _BenchmarkOptions _parseArgs(List<String> args) {
   var warmup = 300;
   var iterations = 5;
   var framework = 'all';
-  var nativeCallback = true;
   var jsonOutput = false;
 
   for (final arg in args) {
@@ -544,10 +526,6 @@ _BenchmarkOptions _parseArgs(List<String> args) {
     }
     if (arg.startsWith('--framework=')) {
       framework = arg.substring('--framework='.length);
-      continue;
-    }
-    if (arg.startsWith('--native-callback=')) {
-      nativeCallback = _parseBool(arg.substring('--native-callback='.length));
       continue;
     }
     if (arg == '--json') {
@@ -582,23 +560,8 @@ _BenchmarkOptions _parseArgs(List<String> args) {
     warmup: warmup,
     iterations: iterations,
     framework: framework,
-    nativeCallback: nativeCallback,
     jsonOutput: jsonOutput,
   );
-}
-
-bool _parseBool(String value) {
-  switch (value) {
-    case 'true':
-    case '1':
-    case 'yes':
-      return true;
-    case 'false':
-    case '0':
-    case 'no':
-      return false;
-  }
-  throw ArgumentError('Invalid boolean value: $value');
 }
 
 Never _printUsageAndExit(int code) {
@@ -611,8 +574,6 @@ Never _printUsageAndExit(int code) {
     '  --iterations=<int>         Iteration count (default: 5)\n'
     '  --framework=all|dart_io|routed|relic|shelf|native_direct\n'
     '                             Framework cases to run (default: all)\n'
-    '  --native-callback=true|false\n'
-    '                             Native server callback mode (default: true)\n'
     '  --json                     Emit machine-readable summary JSON\n'
     '  --help, -h                 Show this help',
   );

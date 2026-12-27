@@ -1,0 +1,21 @@
+{
+  "framework": "dox",
+  "language": "Dart",
+  "rps": 21197,
+  "avg_latency": "24.15ms",
+  "p99_latency": "95.60ms",
+  "max_latency": "",
+  "cpu": "283.8%",
+  "memory": "97MiB",
+  "connections": 512,
+  "threads": 4,
+  "duration": "5s",
+  "pipeline": 1,
+  "bandwidth": "33.09MB/s",
+  "input_bw": "1.58MB/s",
+  "reconnects": 4001,
+  "status_2xx": 106200,
+  "status_3xx": 0,
+  "status_4xx": 0,
+  "status_5xx": 0
+}

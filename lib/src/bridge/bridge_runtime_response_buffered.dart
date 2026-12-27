@@ -33,6 +33,22 @@ final class BridgeHttpResponse implements HttpResponse {
     _requestAcceptsGzip = requestAcceptsGzip;
   }
 
+  /// Applies template default headers (removeAll + add semantics),
+  /// bulk-copied when the template is a bridge headers instance.
+  void applyDefaultResponseHeaders(HttpHeaders defaults) {
+    final mutable = _headers ??= _BridgeHttpHeaders();
+    if (defaults case _BridgeHttpHeaders template) {
+      mutable.applyDefaultsFrom(template);
+      return;
+    }
+    defaults.forEach((name, values) {
+      mutable.removeAll(name);
+      for (final value in values) {
+        mutable.add(name, value);
+      }
+    });
+  }
+
   /// Returns buffered response bytes, optionally gzip-encoded.
   Uint8List takeBodyBytes() {
     if (_detachedSocket != null) {
@@ -150,7 +166,12 @@ final class BridgeHttpResponse implements HttpResponse {
       _encoding = encoding;
       _encodingSet = true;
     }
-    add(_encoding.encode(object?.toString() ?? ''));
+    final text = object?.toString() ?? '';
+    add(
+      identical(_encoding, utf8)
+          ? _encodeAsciiOrUtf8(text)
+          : _encoding.encode(text),
+    );
   }
 
   @override

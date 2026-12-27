@@ -118,36 +118,18 @@ void main() {
   });
 
   test('startup configuration preserves pre-FFI validation', () {
-    NativeTransportConfig config({
-      int kind = 0,
-      String? path,
-      int backlog = 0,
-      int benchmark = 0,
-    }) => NativeTransportConfig(
-      host: '127.0.0.1',
-      port: 0,
-      backendHost: '',
-      backendPort: 0,
-      backendKind: kind,
-      backendPath: path,
-      backlog: backlog,
-      benchmarkMode: benchmark,
-    );
+    NativeTransportConfig config({int backlog = 0, int benchmark = 0}) =>
+        NativeTransportConfig(
+          host: '127.0.0.1',
+          port: 0,
+          backlog: backlog,
+          benchmarkMode: benchmark,
+        );
     for (final value in [-1, 256]) {
-      expect(() => config(kind: value), throwsArgumentError);
       expect(() => config(benchmark: value), throwsArgumentError);
     }
     for (final value in [-1, 0x100000000]) {
       expect(() => config(backlog: value), throwsArgumentError);
     }
-    expect(() => config(kind: bridgeBackendKindUnix), throwsArgumentError);
-    expect(
-      () => config(kind: bridgeBackendKindUnix, path: ''),
-      throwsArgumentError,
-    );
-    expect(
-      config(kind: bridgeBackendKindUnix, path: '/tmp/bridge').backendPath,
-      '/tmp/bridge',
-    );
   });
 }

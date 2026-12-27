@@ -74,7 +74,10 @@ const State = struct {
     }
 };
 
-pub fn serve(allocator: std.mem.Allocator, server: anytype, connection: *http1.Connection) !void {
+/// Serves one HTTP/2 connection. `initial` holds bytes already read
+/// from the socket by a reactor handoff (the client preface and any
+/// frames buffered behind it); empty on the direct-accept path.
+pub fn serve(allocator: std.mem.Allocator, server: anytype, connection: *http1.Connection, initial: []const u8) !void {
     var state = State{
         .allocator = allocator,
         .requests = std.AutoHashMap(i32, *Request).init(allocator),
@@ -96,10 +99,15 @@ pub fn serve(allocator: std.mem.Allocator, server: anytype, connection: *http1.C
     defer session.destroy();
 
     var input: [16 * 1024]u8 = undefined;
+    var pending_initial = initial;
     while (!server.stopped.load(.acquire)) {
         try flushOutput(session, connection);
         if (session.finished()) return;
-        if (try http1.receiveTimeoutConnection(connection, &input, 5)) |count| {
+        if (pending_initial.len != 0) {
+            const chunk = pending_initial;
+            pending_initial = &.{};
+            _ = try session.receive(chunk);
+        } else if (try http1.receiveTimeoutConnection(connection, &input, 5)) |count| {
             if (count == 0) return;
             _ = try session.receive(input[0..count]);
         }
