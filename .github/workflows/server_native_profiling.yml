@@ -11,13 +11,6 @@ name: server_native Profiling
 # equivalent.
 
 on:
-  # TEMPORARY (first verification only): workflow_dispatch requires the
-  # workflow on the default branch, so run once via push until PR #4
-  # lands; remove this trigger afterwards.
-  push:
-    branches: [perf]
-    paths:
-      - '.github/workflows/server_native_profiling.yml'
   workflow_dispatch:
     inputs:
       mode:
