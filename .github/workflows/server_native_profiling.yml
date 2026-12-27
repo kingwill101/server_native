@@ -145,11 +145,15 @@ jobs:
               stdout.writeln('DIAG exceptionJson=${jsonEncode(ex.toJson())}');
               if (obj is Instance) {
                 stdout.writeln('DIAG valueAsString=${obj.valueAsString}');
-                for (final f in obj.fields ?? const <InstanceField>[]) {
-                  try {
-                    final v = await service.getInstanceField(iso.id!, obj.id!, f.name!);
-                    stdout.writeln('DIAG field ${f.name} = ${jsonEncode(v.toJson())}');
-                  } catch (_) {}
+                for (final f in obj.fields ?? const <BoundField>[]) {
+                  final v = f.value;
+                  stdout.writeln('DIAG field ${f.name} = ${jsonEncode((v as dynamic)?.toJson())}');
+                  if (v is InstanceRef && v.classRef?.name == 'String') {
+                    final sv = await service.getObject(iso.id!, v.id!);
+                    if (sv is Instance) {
+                      stdout.writeln('DIAG fieldValue ${f.name} = ${sv.valueAsString}');
+                    }
+                  }
                 }
               }
             }
