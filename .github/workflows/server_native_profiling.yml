@@ -127,6 +127,7 @@ jobs:
         continue-on-error: true
         run: |
           cat > profiling-out/diag.dart <<'DART'
+          import 'dart:convert';
           import 'dart:io';
           import 'package:vm_service/vm_service.dart';
           import 'package:vm_service/vm_service_io.dart';
@@ -135,8 +136,23 @@ jobs:
             final vm = await service.getVM();
             final iso = await service.getIsolate(vm.isolates!.first.id!);
             final ev = iso.pauseEvent;
-            stdout.writeln('DIAG kind=${ev?.kind} exception=${ev?.exception}');
-            stdout.writeln('DIAG topFrame=${ev?.topFrame?.function?.name}');
+            final ex = ev?.exception;
+            String? cls;
+            try { cls = (ex as dynamic)?.classRef?.name?.toString(); } catch (_) {}
+            stdout.writeln('DIAG kind=${ev?.kind} class=$cls topFrame=${ev?.topFrame?.function?.name}');
+            if (ex is InstanceRef) {
+              final obj = await service.getObject(iso.id!, ex.id!);
+              stdout.writeln('DIAG exceptionJson=${jsonEncode(ex.toJson())}');
+              if (obj is Instance) {
+                stdout.writeln('DIAG valueAsString=${obj.valueAsString}');
+                for (final f in obj.fields ?? const <InstanceField>[]) {
+                  try {
+                    final v = await service.getInstanceField(iso.id!, obj.id!, f.name!);
+                    stdout.writeln('DIAG field ${f.name} = ${jsonEncode(v.toJson())}');
+                  } catch (_) {}
+                }
+              }
+            }
             if (ev?.kind == 'PauseException') {
               await service.resume(iso.id!);
               await Future<void>.delayed(const Duration(seconds: 2));
@@ -144,8 +160,9 @@ jobs:
             await service.dispose();
           }
           DART
-          dart --packages="$PWD/.dart_tool/package_config.json" profiling-out/diag.dart "$WS_URI" >> profiling-out/server.log 2>&1 || true
+          dart --packages="$PWD/.dart_tool/package_config.json" profiling-out/diag.dart "$WS_URI" > profiling-out/diag.log 2>&1 || true
           sleep 2
+          cat profiling-out/diag.log || true
           tail -30 profiling-out/server.log || true
 
       - name: Warm up
